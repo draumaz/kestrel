@@ -23,7 +23,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -51,6 +50,7 @@ import xyz.draumaz.kestrel.auth.OAuthFlow
 import xyz.draumaz.kestrel.auth.SessionState
 import xyz.draumaz.kestrel.core.isRedditHost
 import xyz.draumaz.kestrel.core.redditUrlInText
+import xyz.draumaz.kestrel.core.LauncherShortcuts
 import xyz.draumaz.kestrel.core.routeForRedditUrl
 import xyz.draumaz.kestrel.core.isShareLink
 import xyz.draumaz.kestrel.core.resolveShareLink
@@ -77,6 +77,7 @@ import xyz.draumaz.kestrel.feature.compose.DraftsScreen
 import xyz.draumaz.kestrel.feature.inbox.NotificationActivityScreen
 import xyz.draumaz.kestrel.feature.inbox.ComposeMessageScreen
 import xyz.draumaz.kestrel.feature.inbox.MessageThreadScreen
+import xyz.draumaz.kestrel.feature.inbox.ConversationScreen
 import xyz.draumaz.kestrel.feature.media.MediaViewerHost
 import xyz.draumaz.kestrel.feature.post.PostDetailScreen
 import xyz.draumaz.kestrel.feature.settings.ContentFiltersScreen
@@ -86,7 +87,11 @@ import xyz.draumaz.kestrel.feature.settings.SettingsScreen
 import xyz.draumaz.kestrel.feature.web.RedditWebScreen
 import xyz.draumaz.kestrel.nav.AppNavigator
 import xyz.draumaz.kestrel.nav.LocalNavigator
+import xyz.draumaz.kestrel.nav.LocalScreenTransition
+import xyz.draumaz.kestrel.nav.LocalSearchOpenedFrom
+import xyz.draumaz.kestrel.nav.LocalSharedTransition
 import xyz.draumaz.kestrel.nav.Route
+import xyz.draumaz.kestrel.nav.ScreenTransition
 import xyz.draumaz.kestrel.nav.ViewerStack
 import xyz.draumaz.kestrel.ui.OverlayHost
 import xyz.draumaz.kestrel.ui.theme.KestrelTheme
@@ -95,6 +100,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import xyz.draumaz.kestrel.core.Analytics
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -160,6 +167,7 @@ class KestrelActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         xyz.draumaz.kestrel.feature.digest.DigestNotifications.reschedule(this, keep = true)
+        xyz.draumaz.kestrel.feature.media.Unmetered.watch(applicationContext)
         // Keep the splash up until the stored session is read (one keystore read).
         splash.setKeepOnScreenCondition { app.session.state.value == SessionState.Loading }
         enableEdgeToEdge(
@@ -263,6 +271,11 @@ class KestrelActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         if (app.inbox.handleLaunchIntent(intent)) return
+        // The launcher's Home shortcut (#317): back to Home from wherever the app was.
+        if (intent.action == LauncherShortcuts.ACTION_HOME) {
+            pendingLink.value = HOME_SHORTCUT
+            return
+        }
         // "Open in Kestrel" in another app's share sheet: the link is in the text.
         val shared = intent.action == Intent.ACTION_SEND
         val uri = (if (shared) redditUrlInText(intent.getStringExtra(Intent.EXTRA_TEXT))?.let(Uri::parse) else intent.data)
@@ -348,6 +361,10 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         // Clearing the link re-keys this effect, so the work (a share link
         // resolves over the network) runs on the navigator's scope, not here.
         pendingLink.value = null
+        if (uri == HOME_SHORTCUT) {
+            navigator.resetTo(Route.Home)
+            return@LaunchedEffect
+        }
         navigator.scope.launch {
             // Share links (/r/<sub>/s/<code>) redirect to the real post first.
             val target = if (isShareLink(uri)) resolveShareLink(uri) ?: uri else uri
@@ -551,8 +568,11 @@ private fun NoThreadPage() {
 }
 
 /** The app's pages, in the main pane (or the only one). */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppNavHost(controller: NavHostController, start: Route) {
+    // Around the NavHost for the search field's morph (#271, nav/SearchMorph.kt).
+    SharedTransitionLayout { CompositionLocalProvider(LocalSharedTransition provides this) {
     NavHost(
         navController = controller,
         startDestination = start,
@@ -604,9 +624,8 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
         screen<Route.History> { HistoryScreen() }
         screen<Route.Summaries> { SummariesScreen() }
         screen<Route.Inbox> {
-            Box(Modifier.statusBarsPadding()) {
-                xyz.draumaz.kestrel.feature.inbox.InboxScreen(reselect = 0, pushed = true)
-            }
+            // Runs under the status bar, with its own fade (#246).
+            xyz.draumaz.kestrel.feature.inbox.InboxScreen(reselect = 0, pushed = true)
         }
         screen<Route.Digest> { xyz.draumaz.kestrel.feature.digest.DigestScreen() }
         screen<Route.Saved> { SavedScreen() }
@@ -614,9 +633,15 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
         screen<Route.NotificationActivity> { NotificationActivityScreen() }
         screen<Route.Drafts> { DraftsScreen() }
         screen<Route.RedditWeb> { val r = it.toRoute<Route.RedditWeb>(); RedditWebScreen(r.url, r.title) }
-        screen<Route.Search> { val r = it.toRoute<Route.Search>(); SearchScreen(r.subreddit, r.query, r.sort, r.time) }
+        screen<Route.Search> {
+            val r = it.toRoute<Route.Search>()
+            // Remembered: popping Search changes the controller's "previous" mid-transition.
+            val from = remember { controller.previousBackStackEntry?.id }
+            CompositionLocalProvider(LocalSearchOpenedFrom provides from) { SearchScreen(r.subreddit, r.query, r.sort, r.time) }
+        }
         screen<Route.Submit> { SubmitScreen(it.toRoute<Route.Submit>().subreddit) }
         screen<Route.MessageThread> { MessageThreadScreen(it.toRoute<Route.MessageThread>().fullname) }
+        screen<Route.Conversation> { ConversationScreen(it.toRoute<Route.Conversation>().key) }
         screen<Route.ComposeMessage> { ComposeMessageScreen(it.toRoute<Route.ComposeMessage>().to) }
         screen<Route.Subreddit> { SubredditScreen(it.toRoute<Route.Subreddit>().name) }
         screen<Route.Frontpage> { FrontpageScreen() }
@@ -629,6 +654,7 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
             val r = it.toRoute<Route.Post>(); PostDetailScreen(r.subreddit, r.postId, r.focusCommentId)
         }
     }
+    } }
 }
 
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -646,13 +672,20 @@ private fun searchOut(easing: Easing) =
 private inline fun <reified T : Route> NavGraphBuilder.screen(
     noinline content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) = composable<T> { entry ->
-    // Opaque only while sliding in or out (or scrubbed by a back gesture): at rest the root
-    // Surface beneath is the same colour, and painting it twice is a screen of overdraw a frame.
-    val surface = MaterialTheme.colorScheme.surface
-    val transition = transition
-    Box(Modifier.fillMaxSize().drawBehind { if (transition.isRunning || transition.currentState != transition.targetState) drawRect(surface) }) {
-        // Opened from the side bar (#111): one of its destinations, with the side bar over it.
-        val sideBarRoute = remember(entry) { if (entry.savedStateHandle.get<Boolean>(SIDE_BAR_PAGE) == true) entry.toRoute<T>() else null }
-        if (sideBarRoute != null) SideBarPage(sideBarRoute) { content(entry) } else content(entry)
+    // For the search field's morph (#271): this screen's transition, and which entry it is.
+    val screen = remember(this, entry) { ScreenTransition(this, entry.id) }
+    CompositionLocalProvider(LocalScreenTransition provides screen) {
+        // Opaque only while sliding in or out (or scrubbed by a back gesture): at rest the root
+        // Surface beneath is the same colour, and painting it twice is a screen of overdraw a frame.
+        val surface = MaterialTheme.colorScheme.surface
+        val transition = transition
+        Box(Modifier.fillMaxSize().drawBehind { if (transition.isRunning || transition.currentState != transition.targetState) drawRect(surface) }) {
+            // Opened from the side bar (#111): one of its destinations, with the side bar over it.
+            val sideBarRoute = remember(entry) { if (entry.savedStateHandle.get<Boolean>(SIDE_BAR_PAGE) == true) entry.toRoute<T>() else null }
+            if (sideBarRoute != null) SideBarPage(sideBarRoute) { content(entry) } else content(entry)
+        }
     }
 }
+
+/** [KestrelActivity.pendingLink]'s stand-in for the launcher's Home shortcut. */
+private val HOME_SHORTCUT: Uri = Uri.parse("kestrel-shortcut://home")

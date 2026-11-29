@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +68,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -76,6 +81,13 @@ import xyz.draumaz.kestrel.model.Post
 import xyz.draumaz.kestrel.model.RedditUser
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.nav.LocalNavigator
+import xyz.draumaz.kestrel.nav.searchMorphField
+import xyz.draumaz.kestrel.nav.searchMorphFieldText
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import xyz.draumaz.kestrel.ui.ErrorView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -97,6 +109,7 @@ import xyz.draumaz.kestrel.core.str
 import xyz.draumaz.kestrel.feature.settings.confirmDialog
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import xyz.draumaz.kestrel.ui.userName
 
 private val SEARCH_SORTS = linkedMapOf(
     "relevance" to "Relevance",
@@ -154,13 +167,18 @@ class SearchViewModel(private val subreddit: String?) : ViewModel() {
         key
     }
 
+    private val keepsHistory get() = app.settings.value.let { it.trackHistory && it.saveSearchHistory }
+
     init {
-        _state.update { it.copy(recent = app.prefs.getStringList(recentKey) ?: emptyList()) }
+        // A bare "author:name" (opening search from a profile) was saved before #281: not a search.
+        if (keepsHistory) _state.update { it.copy(recent = (app.prefs.getStringList(recentKey) ?: emptyList()).filter { e -> splitAuthorQuery(e).second.isNotBlank() || !e.trim().startsWith("author:") }) }
     }
 
     private fun saveRecent(q: String) {
-        // Recent searches are history: none kept while tracking is off.
-        if (!app.settings.value.trackHistory) return
+        // Recent searches are history: none kept while tracking or search history is off (#302).
+        if (!keepsHistory) return
+        // Only "From u/name" with no words of your own isn't a search to keep (#281).
+        if (splitAuthorQuery(q).first != null && splitAuthorQuery(q).second.isBlank()) return
         val list = (listOf(q) + _state.value.recent.filter { it != q }).take(12)
         app.prefs.setStringList(recentKey, list)
         _state.update { it.copy(recent = list) }
@@ -177,7 +195,7 @@ class SearchViewModel(private val subreddit: String?) : ViewModel() {
      * the search that found it in Recent, with its picture.
      */
     fun rememberOpened(kind: String, name: String, icon: String?) {
-        if (!app.settings.value.trackHistory) return
+        if (!keepsHistory) return
         val q = _state.value.query
         val rest = _state.value.recent.filter { e ->
             e != q && parseRecent(e).let { it.kind != kind || !it.name.equals(name, ignoreCase = true) }
@@ -299,14 +317,22 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
     val nav = LocalNavigator.current
     val restricted = subreddit != null
     val initial = query?.trim().orEmpty()
-    var text by rememberSaveable { mutableStateOf(state.query.ifEmpty { initial }) }
+    // A search in someone's posts ("author:name", from Profile) shows as a "From u/name"
+    // chip in the field, which holds only your own words (#271).
+    val start = remember { splitAuthorQuery(state.query.ifEmpty { initial }) }
+    var author by rememberSaveable { mutableStateOf(start.first) }
+    var text by rememberSaveable { mutableStateOf(start.second) }
+    fun withAuthor(words: String) = listOfNotNull(author?.let { "author:$it" }, words.trim().ifEmpty { null }).joinToString(" ")
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
+    /** Runs [q], the whole query (a recent or saved one may carry "author:"). */
     fun doSearch(q: String, save: Boolean = true) {
         val t = q.trim()
         if (t.isEmpty()) return
-        if (text != t) text = t
+        val (a, words) = splitAuthorQuery(t)
+        author = a
+        if (text != words) text = words
         focusManager.clearFocus()
         vm.search(t, saveRecent = save)
     }
@@ -343,7 +369,7 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
 
     // While typing (#190): communities named like it, asked once typing pauses. One small
     // request a pause; none inside a subreddit's search.
-    val typing = !restricted && text.trim().length >= 2 && text.trim() != state.query
+    val typing = !restricted && author == null && text.trim().length >= 2 && text.trim() != state.query
     val hideNsfw = app.contentFilters.state.collectAsStateWithLifecycle().value.hideNsfw
     val suggestions by produceState(emptyList<Subreddit>(), text, typing) {
         if (!typing) {
@@ -358,19 +384,38 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
     Scaffold(
         topBar = {
             Column {
-                BloomTopBar(
-                    "",
-                    titleContent = {
+                // The field across the whole bar, its ← inside at the start (#285), as Gmail's.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(TopAppBarDefaults.windowInsets.add(WindowInsets(top = 2.dp)))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
                         PillTextField(
                             value = text,
                             onValueChange = { text = it },
                             placeholder = if (restricted) "Search in r/$subreddit" else "Search Reddit",
-                            modifier = Modifier.fillMaxWidth().padding(end = 16.dp).focusRequester(focus),
-                            onSearch = { doSearch(it) },
+                            // Grows out of the search box it was opened from (#271), its words with it (#285).
+                            modifier = Modifier.fillMaxWidth().searchMorphField().focusRequester(focus),
+                            placeholderModifier = Modifier.searchMorphFieldText(),
+                            onSearch = { doSearch(withAuthor(it)) },
+                            leadingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { nav.pop() }, Modifier.padding(start = 4.dp)) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                                    }
+                                    author?.let { a ->
+                                        AuthorChip(a) {
+                                            author = null
+                                            if (text.isNotBlank()) doSearch(text) else vm.clear()
+                                        }
+                                    }
+                                }
+                            },
                             trailing = if (text.isEmpty()) null else ({
                                 Row {
                                     // Save this search (with its sort and time) to run again from here.
-                                    if (state.query.isNotEmpty() && state.query == text.trim()) {
+                                    if (state.query.isNotEmpty() && state.query == withAuthor(text)) {
                                         IconButton(onClick = {
                                             if (isSaved) {
                                                 app.savedSearches.remove(current)
@@ -393,8 +438,7 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
                                 }
                             }),
                         )
-                    },
-                )
+                }
                 if (!restricted) {
                     val selected = if (results) pager.currentPage else picked
                     PrimaryTabRow(selectedTabIndex = selected, containerColor = cs.surface) {
@@ -417,16 +461,22 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             when {
                 state.error != null -> ErrorView(state.error, onRetry = { vm.search(state.query, saveRecent = false) })
-                typing -> LazyColumn(Modifier.fillMaxSize()) {
+                // One grouped container, as Recent and Saved (#290).
+                typing -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 130.dp)) {
+                    val rows = 1 + suggestions.size
                     item(key = "searchFor") {
                         Tile(
                             title = { Text("Search for “${text.trim()}”") },
+                            modifier = Modifier.inGroup(0, rows, cs.surfaceContainerLow),
                             leading = { Icon(SearchIcon, null, Modifier.padding(horizontal = 8.dp)) },
-                            onClick = { doSearch(text) },
+                            onClick = { doSearch(withAuthor(text)) },
                         )
                     }
-                    items(suggestions, key = { it.name }) { s ->
-                        ResultTile(s.name, s.iconUrl, subredditName(s.namePrefixed), "${compactNumber(s.subscribers)} members") {
+                    itemsIndexed(suggestions, key = { _, it -> it.name }) { i, s ->
+                        ResultTile(
+                            s.name, s.iconUrl, subredditName(s.namePrefixed), "${compactNumber(s.subscribers)} members",
+                            Modifier.inGroup(i + 1, rows, cs.surfaceContainerLow),
+                        ) {
                             vm.rememberOpened("r", s.name, s.iconUrl)
                             nav.openSubreddit(s.name)
                         }
@@ -483,7 +533,7 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
                                 ResultTile(
                                     u.name,
                                     u.iconUrl,
-                                    "u/${u.name}",
+                                    userName(u.name),
                                     "${compactNumber(u.linkKarma + u.commentKarma)} karma",
                                 ) {
                                     vm.rememberOpened("u", u.name, u.iconUrl)
@@ -523,7 +573,7 @@ private fun recentResult(kind: String, name: String, icon: String?): String = bu
     if (icon != null) put("i", icon)
 }.toString()
 
-private fun recentLabel(r: RecentSearch): String = if (r.kind == "u") "u/${r.name}" else subredditName("r/${r.name}")
+private fun recentLabel(r: RecentSearch): String = if (r.kind == "u") userName(r.name) else subredditName("r/${r.name}")
 
 /** A row's place in a connected container, as in Settings: round only where the container starts or ends. */
 private fun Modifier.inGroup(i: Int, count: Int, color: Color): Modifier {
@@ -572,7 +622,7 @@ private fun EmptySearch(
                             listOfNotNull(
                                 s.subreddit?.let { "in r/$it" } ?: "all of Reddit",
                                 SEARCH_SORTS[s.sort] ?: s.sort,
-                                s.time.takeIf { s.sort == "top" }?.let { SEARCH_TIMES[it] ?: it },
+                                s.time.takeIf { it != "all" }?.let { SEARCH_TIMES[it] ?: it },
                             ).joinToString(" · "),
                         )
                     },
@@ -594,8 +644,20 @@ private fun EmptySearch(
         itemsIndexed(recent, key = { _, it -> it }) { i, e ->
             val r = remember(e) { parseRecent(e) }
             if (r.kind == null) {
+                // A search in someone's posts: your words, and their "u/name" tag at the end (#281).
+                val (author, words) = remember(r.name) { splitAuthorQuery(r.name) }
                 Tile(
-                    title = { Text(r.name) },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(words, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (author != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Surface(shape = CircleShape, color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer) {
+                                    Text("u/$author", Modifier.padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier.inGroup(i, recent.size, cs.surfaceContainerLow),
                     leading = { Icon(Icons.Rounded.History, null) },
                     trailing = {
@@ -657,10 +719,11 @@ private fun RefreshableResults(
 }
 
 @Composable
-private fun ResultTile(name: String, iconUrl: String?, title: String, subtitle: String, onClick: () -> Unit) {
+private fun ResultTile(name: String, iconUrl: String?, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Tile(
         title = { Text(title) },
+        modifier = modifier,
         subtitle = { Text(subtitle) },
         leading = { LetterAvatar(name, 40.dp, cs.secondaryContainer, cs.onSecondaryContainer, imageUrl = iconUrl) },
         onClick = onClick,
@@ -730,35 +793,64 @@ private fun FilterBar(state: SearchState, vm: SearchViewModel) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // The sort as one connected button group (#35); the time range sits beside it.
+        // The sort as one connected button group (#35); the time range sits beside it,
+        // for every sort: Reddit's search filters any sort by time (#255).
         item(key = "sort") {
             ConnectedChoice(SEARCH_SORTS.entries.map { it.key to it.value }, state.sort, vm::setSort, fill = false)
         }
-        if (state.sort == "top") {
-            item(key = "time") {
-                Box(Modifier.padding(start = 6.dp)) {
-                    AssistChip(
-                        onClick = { timeOpen = true },
-                        label = { Text(SEARCH_TIMES[state.time] ?: "All time") },
-                        leadingIcon = { Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp)) },
-                        shape = CircleShape,
-                        border = null,
-                        colors = AssistChipDefaults.assistChipColors(containerColor = cs.surfaceContainerHigh),
-                    )
-                    DropdownMenu(timeOpen, onDismissRequest = { timeOpen = false }) {
-                        for ((k, label) in SEARCH_TIMES) {
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                trailingIcon = if (k == state.time) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-                                onClick = {
-                                    timeOpen = false
-                                    vm.setTime(k)
-                                },
-                            )
-                        }
+        item(key = "time") {
+            Box(Modifier.padding(start = 6.dp)) {
+                AssistChip(
+                    onClick = { timeOpen = true },
+                    label = { Text(SEARCH_TIMES[state.time] ?: "All time") },
+                    leadingIcon = { Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp)) },
+                    shape = CircleShape,
+                    border = null,
+                    colors = AssistChipDefaults.assistChipColors(containerColor = cs.surfaceContainerHigh),
+                )
+                DropdownMenu(timeOpen, onDismissRequest = { timeOpen = false }) {
+                    for ((k, label) in SEARCH_TIMES) {
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            trailingIcon = if (k == state.time) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                            onClick = {
+                                timeOpen = false
+                                vm.setTime(k)
+                            },
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+/** "author:name rest" → ("name", "rest"): a search in someone's posts, and your own words (#271). */
+fun splitAuthorQuery(q: String): Pair<String?, String> {
+    val m = Regex("""(?i)(?:^|\s)author:(\S+)""").find(q) ?: return null to q.trim()
+    val rest = (q.substring(0, m.range.first) + " " + q.substring(m.range.last + 1)).trim().replace(Regex("""\s+"""), " ")
+    return m.groupValues[1] to rest
+}
+
+/**
+ * The "u/name" tag at the start of the search field, × to search everyone again (#271):
+ * right after ←, its name as the "r/ and u/" setting shows names (#314).
+ */
+@Composable
+private fun AuthorChip(name: String, onRemove: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = CircleShape, color = cs.primaryContainer) {
+            Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    subredditName("u/$name"), Modifier.widthIn(max = 160.dp), style = MaterialTheme.typography.labelLarge,
+                    color = cs.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = onRemove, Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, "Search everyone's posts", Modifier.size(16.dp), tint = cs.onPrimaryContainer)
+                }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
     }
 }

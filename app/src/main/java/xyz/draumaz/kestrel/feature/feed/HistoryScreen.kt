@@ -22,12 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import xyz.draumaz.kestrel.core.timeAgo
@@ -77,7 +73,8 @@ fun HistoryScreen() {
     val cs = MaterialTheme.colorScheme
     val nav = LocalNavigator.current
     val history by app.history.state.collectAsStateWithLifecycle()
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberSaveable { mutableStateOf("") }
+    val query by queryState
     var subFilterRaw by rememberSaveable { mutableStateOf<String?>(null) } // null = all subreddits
     var filterOpen by remember { mutableStateOf(false) }
     var clearOpen by remember { mutableStateOf(false) }
@@ -98,15 +95,15 @@ fun HistoryScreen() {
     }
 
     // Laid out like Saved and a subreddit (#142, #143): the top bar hides as you
-    // scroll, the list runs under a faded status bar, and the search field
-    // scrolls away (the bar's 🔍 brings it back). Rows sit in one connected
+    // scroll and the list runs under a faded status bar. Rows sit in one connected
     // container, Gmail-like (#142); swipe one to the left to remove it.
-    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val bar = rememberHidingBar(listState)
-    val focus = remember { FocusRequester() }
+    val header = rememberPageHeader(listState)
+    // Search lives in the bar: with the big header a 🔍 that opens a field across it (#247),
+    // with the Full bar the tabs' round search bar (#285).
+    val barSearch = rememberBarSearch("Search history", queryState)
     var noteShown by remember { mutableStateOf(app.prefs.getBool("historyNoteDismissed") != true) } // closed once, gone for good (#119)
-    val searchGone by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.none { it.key == "search" } && listState.layoutInfo.totalItemsCount > 0 } }
     val removeColor = cs.error
     // The day each entry was read, in order (#159); legacy entries with no time come last.
     val today = remember { LocalDate.now() }
@@ -130,7 +127,7 @@ fun HistoryScreen() {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(cs.surface).clipToBounds().nestedScroll(bar)) {
+    Box(Modifier.fillMaxSize().background(cs.surface).clipToBounds().collapsingHeader(header).nestedScroll(bar)) {
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,
@@ -156,14 +153,6 @@ fun HistoryScreen() {
                         Icon(Icons.Rounded.Close, "Close", tint = cs.onSurfaceVariant)
                     }
                 }
-            }
-            if (visible.isNotEmpty()) item(key = "search") {
-                PillTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Search history",
-                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 12.dp).focusRequester(focus),
-                )
             }
             val empty = when {
                 history.isEmpty() -> "No history yet"
@@ -237,14 +226,9 @@ fun HistoryScreen() {
                 },
             ) else BloomTopBar(
                 "History",
+                collapsing = header,
+                search = barSearch.takeIf { visible.isNotEmpty() },
                 actions = {
-                    if (searchGone && visible.isNotEmpty()) IconButton(onClick = {
-                        scope.launch {
-                            listState.animateScrollToItem(0)
-                            bar.slide(0f)
-                            focus.requestFocus()
-                        }
-                    }) { Icon(SearchIcon, "Search history") }
                         if (subs.isNotEmpty()) {
                             Box {
                                 IconButton(onClick = { filterOpen = true }) {

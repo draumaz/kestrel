@@ -1,5 +1,13 @@
 package xyz.draumaz.kestrel.feature.home
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import xyz.draumaz.kestrel.feature.feed.BannerBar
+import xyz.draumaz.kestrel.settings.HeaderHeight
+import xyz.draumaz.kestrel.feature.feed.rememberCollapsingTitle
+import xyz.draumaz.kestrel.feature.feed.CollapsingTitleBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.lazy.rememberLazyListState
 import xyz.draumaz.kestrel.settings.SideBarItem
 import xyz.draumaz.kestrel.feature.feed.MenuGroup
 import xyz.draumaz.kestrel.feature.feed.MenuLabel
@@ -22,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,9 +87,11 @@ import xyz.draumaz.kestrel.feature.feed.SectionHeader
 import xyz.draumaz.kestrel.feature.feed.TapGuard
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
-import xyz.draumaz.kestrel.ui.Overlays
+import xyz.draumaz.kestrel.nav.searchMorphSource
+import xyz.draumaz.kestrel.nav.searchMorphSourceText
 import xyz.draumaz.kestrel.ui.SearchIcon
 import xyz.draumaz.kestrel.settings.TopBarMode
+import xyz.draumaz.kestrel.ui.Overlays
 import kotlinx.coroutines.launch
 
 /**
@@ -92,8 +101,11 @@ import kotlinx.coroutines.launch
  * your stuff.
  */
 @Composable
-internal fun ProfileTab() {
+internal fun ProfileTab(selected: Boolean = true) {
     val nav = LocalNavigator.current
+    // What the Search screen's field grows out of, as on Posts (#295); only while shown.
+    val searchSource = if (selected) Modifier.searchMorphSource() else Modifier
+    val searchText = if (selected) Modifier.searchMorphSourceText() else Modifier
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val session by app.session.state.collectAsStateWithLifecycle()
@@ -101,18 +113,36 @@ internal fun ProfileTab() {
     val username = s?.username ?: ""
     val anonymous = s?.anonymous ?: false
 
-    Column(Modifier.fillMaxSize()) {
-        // Lined up with Home's title row (#153): it sits in the feed's 7dp inset, its ☰
-        // nudged 3dp out, 10dp down without the side bar.
+    // Expandable: the big "Profile" title, as the other tabs' (#247). It folds first as a list
+    // scrolls; it opens again once the profile header is all back (a list's top).
+    val profileHeader = remember { mutableFloatStateOf(0f) }
+    val signedOutList = rememberLazyListState()
+    val collapsing = rememberCollapsingTitle {
+        if (anonymous || username.isEmpty()) signedOutList.firstVisibleItemIndex == 0 && signedOutList.firstVisibleItemScrollOffset == 0
+        else profileHeader.floatValue == 0f
+    }
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val expandable = settings.topBarMode != TopBarMode.FULL
+    val signedOut = anonymous || username.isEmpty()
+    // Expandable, Medium or Tall: your profile with the community page's header (#293), your
+    // banner under the status bar and your name in place of the "Profile" title.
+    val bannerHeader = !signedOut && expandable && settings.headerHeight != HeaderHeight.FOLDED
+    Column(
+        Modifier.fillMaxSize()
+            .then(if (bannerHeader) Modifier else Modifier.statusBarsPadding())
+            .then(if (expandable && !bannerHeader) Modifier.nestedScroll(collapsing) else Modifier),
+    ) {
         val sideBar = LocalSideBar.current != null
-        val settings by app.settings.state.collectAsStateWithLifecycle()
-        val signedOut = anonymous || username.isEmpty()
-        if (settings.topBarMode == TopBarMode.FULL) {
+        if (bannerHeader) {
+            // The bar's buttons are drawn over the banner by the profile below.
+        } else if (settings.topBarMode == TopBarMode.FULL) {
             // As Posts and Explore (#214): the round search bar, here for your own posts
             // (Reddit's search finds posts by author, not comments), then the ⋯ menu.
             TabSearchBar(
                 if (signedOut) "Search Reddit" else "Search your posts",
                 onSearch = { nav.push(if (signedOut) Route.Search() else Route.Search(query = "author:$username")) },
+                searchModifier = searchSource,
+                textModifier = searchText,
             ) {
                 // The side bar always has Settings (#138).
                 if (signedOut) {
@@ -122,16 +152,13 @@ internal fun ProfileTab() {
                     YourStuffMenu()
                 }
             }
-        } else Row(
-            // The buttons 4dp from the edge, as the other tabs' bars (#236).
-            Modifier.fillMaxWidth().padding(start = if (sideBar) 7.dp else 20.dp, top = if (sideBar) 8.dp else 10.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        } else CollapsingTitleBar(
+            collapsing, "Profile", hasNavigation = sideBar, underStatusBar = false,
+            navigation = { SideBarButton() },
         ) {
-            SideBarButton(Modifier.offset(x = (-3).dp))
-            Text("Profile", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             if (!signedOut && settings.inboxInProfile) InboxButton()
             // As the other tabs' (#228): your own posts, or Reddit signed out.
-            IconButton(onClick = { nav.push(if (signedOut) Route.Search() else Route.Search(query = "author:$username")) }) {
+            IconButton(onClick = { nav.push(if (signedOut) Route.Search() else Route.Search(query = "author:$username")) }, modifier = searchSource) {
                 Icon(SearchIcon, if (signedOut) "Search Reddit" else "Search your posts")
             }
             if (signedOut) {
@@ -142,7 +169,7 @@ internal fun ProfileTab() {
             }
         }
         if (anonymous || username.isEmpty()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = signedOutList, contentPadding = PaddingValues(bottom = 130.dp)) {
                 item(key = "signin") {
                     SignInPrompt(
                         "You're browsing without an account. Sign in to vote, comment, save, see your inbox and get your own frontpage.",
@@ -162,7 +189,21 @@ internal fun ProfileTab() {
         } else {
             // A drag from the start edge opens the side bar, following the finger, not the next list (#158).
             SideBarEdge(Modifier.weight(1f)) {
-                UserProfileBody(username, Modifier.fillMaxSize(), app.feed.tabReselect(3)) { scope.launch { showAccountSheet(username, context) } }
+                UserProfileBody(
+                    username, Modifier.fillMaxSize(), app.feed.tabReselect(3),
+                    onSwitchAccount = { scope.launch { showAccountSheet(username, context) } },
+                    headerOffsetState = profileHeader,
+                    bannerBar = if (!bannerHeader) null else BannerBar(
+                        leading = if (sideBar) ({ SideBarButton() }) else null,
+                        actions = {
+                            if (settings.inboxInProfile) InboxButton()
+                            IconButton(onClick = { nav.push(Route.Search(query = "author:$username")) }, modifier = searchSource) {
+                                Icon(SearchIcon, "Search your posts")
+                            }
+                            YourStuffMenu()
+                        },
+                    ),
+                )
             }
         }
     }

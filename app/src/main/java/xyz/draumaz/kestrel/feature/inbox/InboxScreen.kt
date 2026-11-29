@@ -1,5 +1,14 @@
 package xyz.draumaz.kestrel.feature.inbox
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import xyz.draumaz.kestrel.feature.feed.FeedChip
+import xyz.draumaz.kestrel.feature.feed.HidingTopBar
+import xyz.draumaz.kestrel.feature.feed.rememberHidingBar
 import xyz.draumaz.kestrel.feature.home.LocalEdgeDrag
 import xyz.draumaz.kestrel.feature.home.SideBarEdge
 import xyz.draumaz.kestrel.feature.feed.FabScroll
@@ -7,12 +16,12 @@ import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.feature.feed.rememberFabScroll
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import xyz.draumaz.kestrel.ui.ConnectedChoice
 import xyz.draumaz.kestrel.ui.RefreshBox
 import xyz.draumaz.kestrel.ui.Loading
 import xyz.draumaz.kestrel.feature.home.SideBarButton
 import xyz.draumaz.kestrel.feature.home.aboveFloatingNav
 import xyz.draumaz.kestrel.feature.home.LocalSideBar
+import xyz.draumaz.kestrel.ui.ConnectedChoice
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +68,8 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.GifBox
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -70,9 +81,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -84,7 +93,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +114,8 @@ import xyz.draumaz.kestrel.nav.AppNavigator
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.NavCache
 import xyz.draumaz.kestrel.nav.Route
+import xyz.draumaz.kestrel.nav.searchMorphSource
+import xyz.draumaz.kestrel.nav.searchMorphSourceText
 import xyz.draumaz.kestrel.ui.friendlyError
 import xyz.draumaz.kestrel.feature.post.confirmDelete
 import androidx.compose.foundation.layout.RowScope
@@ -114,6 +124,21 @@ import xyz.draumaz.kestrel.feature.feed.CollapsingTitleBar
 import xyz.draumaz.kestrel.feature.feed.rememberCollapsingTitle
 import xyz.draumaz.kestrel.settings.TopBarMode
 import kotlinx.coroutines.launch
+import xyz.draumaz.kestrel.ui.userName
+import xyz.draumaz.kestrel.ui.subredditName
+import xyz.draumaz.kestrel.feature.feed.LetterAvatar
+import xyz.draumaz.kestrel.model.SubredditIcons
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 
 /** The Inbox tab. [reselect] bumps when the tab is re-tapped (scroll to top). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,7 +156,7 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
     }
 
     if (anonymous) {
-        Scaffold(topBar = { TopAppBar(title = title, navigationIcon = { SideBarButton() }, colors = appBarColors) }) { padding ->
+        Scaffold(Modifier.statusBarsPadding(), topBar = { TopAppBar(title = title, navigationIcon = { SideBarButton() }, colors = appBarColors) }) { padding ->
             Box(Modifier.padding(padding)) {
                 SignInPrompt("Sign in to see your messages, replies and mentions.")
             }
@@ -139,11 +164,13 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
         return
     }
 
-    // Signed in on the web: Reddit's own notifications (a tab) and Chat.
+    // Signed in on the web: Reddit's own notifications (a chip) and Chat.
     val webSignIn = rememberWebSignIn()
-    val tabs = if (webSignIn) InboxModule.TABS + ("Reddit" to REDDIT_TAB) else InboxModule.TABS
-    val pager = rememberPagerState { tabs.size }
-    val lists = tabs.map { rememberLazyListState() }
+    // One row of chips (#246), each a page you can also swipe to: what were the tabs and,
+    // under All, a second row of filters ("Messages" was in both).
+    val pages = if (webSignIn) INBOX_PAGES + InboxPage("Reddit", REDDIT_TAB) else INBOX_PAGES
+    val pager = rememberPagerState { pages.size }
+    val lists = pages.map { rememberLazyListState() }
     val scope = rememberCoroutineScope()
 
     // Opening Inbox reloads what's a minute old, and new mail (the badge going
@@ -161,79 +188,55 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
         newMail = false
     }
 
-    // Re-tapping the Inbox tab scrolls the current list to top.
-    val initialReselect = remember { reselect }
-    LaunchedEffect(reselect) {
-        if (reselect != initialReselect) lists[pager.currentPage].animateScrollToItem(0)
-    }
-
     val fab = rememberFabScroll()
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val collapsing = rememberCollapsingTitle {
         val l = lists[pager.currentPage]
         l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset == 0
     }
+    // The bar (and its chips) floats over the lists and slides away as they scroll, back
+    // as you scroll up, over a softly faded status bar: as Posts and Explore (#246).
+    val bar = rememberHidingBar(lists[pager.currentPage])
+    val expandable = pushed || settings.topBarMode != TopBarMode.FULL
+
+    // Re-tapping the Inbox tab scrolls the current list to top.
+    val initialReselect = remember { reselect }
+    LaunchedEffect(reselect) {
+        if (reselect != initialReselect) {
+            lists[pager.currentPage].animateScrollToItem(0)
+            bar.slide(0f)
+        }
+    }
+    // Another chip: the bar comes back out, over a list that may be anywhere, and the
+    // big title opens over one at its top (the swipe there counted as a scroll).
+    LaunchedEffect(pager.currentPage) {
+        bar.slide(0f)
+        val l = lists[pager.currentPage]
+        if (l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset == 0) collapsing.expand()
+    }
+
     val openSideBar = LocalSideBar.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Scaffold(
-        // Expandable: scrolling a list folds the title first (only that mode shows it).
-        modifier = if (settings.topBarMode == TopBarMode.FULL) Modifier else Modifier.nestedScroll(collapsing),
-        topBar = {
-            Column {
-                val barActions: @Composable RowScope.() -> Unit = {
-                        if (webSignIn) {
-                            IconButton(onClick = { nav.push(Route.RedditWeb(RedditWeb.CHAT, "Chat")) }) {
-                                Icon(Icons.AutoMirrored.Outlined.Chat, "Reddit Chat")
-                            }
-                        }
-                        // Reddit's notifications are read-only here: nothing to mark.
-                        if (tabs[pager.currentPage].second != REDDIT_TAB) IconButton(onClick = {
-                            scope.launch {
-                                try {
-                                    app.inbox.markAllRead(tabs[pager.currentPage].second)
-                                } catch (e: Exception) {
-                                    nav.showSnackbar("Couldn't mark all read: ${friendlyError(e)}")
-                                }
-                            }
-                        }) { Icon(Icons.Outlined.MarkEmailRead, "Mark all read") }
-                        // The side bar always has Settings (#145).
-                        if (openSideBar == null) SettingsButton()
-                }
-                // Settings › Appearance › Top bar, as Posts and Explore (#214): Full, the
-                // round search bar with Inbox's buttons after it; Expandable, the title.
-                if (pushed) {
-                    // A page of its own: its title, with ← (no search bar: that's the tabs').
-                    CollapsingTitleBar(
-                        collapsing, "Inbox", hasNavigation = true, underStatusBar = false,
-                        navigation = {
-                            IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                        },
-                        actions = barActions,
-                    )
-                } else if (settings.topBarMode == TopBarMode.FULL) {
-                    TabSearchBar("Search Reddit", onSearch = { nav.push(Route.Search()) }, actions = barActions)
-                } else {
-                    // Expandable: the big title that folds into the bar as the list scrolls.
-                    CollapsingTitleBar(
-                        collapsing, "Inbox", hasNavigation = openSideBar != null, underStatusBar = false,
-                        navigation = { SideBarButton() }, actions = barActions,
-                    )
-                }
-                PrimaryScrollableTabRow(
-                    selectedTabIndex = pager.currentPage,
-                    edgePadding = 0.dp,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ) {
-                    tabs.forEachIndexed { i, (label, _) ->
-                        Tab(
-                            selected = pager.currentPage == i,
-                            onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                            text = { Text(label) },
-                        )
-                    }
+    val barActions: @Composable RowScope.() -> Unit = {
+        if (webSignIn) {
+            IconButton(onClick = { nav.push(Route.RedditWeb(RedditWeb.CHAT, "Chat")) }) {
+                Icon(Icons.AutoMirrored.Outlined.Chat, "Reddit Chat")
+            }
+        }
+        // Reddit's notifications are read-only here: nothing to mark.
+        if (pages[pager.currentPage].where != REDDIT_TAB) IconButton(onClick = {
+            scope.launch {
+                try {
+                    app.inbox.markAllRead(pages[pager.currentPage].where)
+                } catch (e: Exception) {
+                    nav.showSnackbar("Couldn't mark all read: ${friendlyError(e)}")
                 }
             }
-        },
+        }) { Icon(Icons.Outlined.MarkEmailRead, "Mark all read") }
+        // The side bar always has Settings (#145).
+        if (openSideBar == null) SettingsButton()
+    }
+    Scaffold(
         floatingActionButton = {
             CollapsingFab(
                 Icons.Rounded.Edit,
@@ -245,9 +248,12 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
                 modifier = Modifier.aboveFloatingNav(),
             )
         },
-    ) { padding ->
+    ) { _ ->
+        // Expandable: scrolling a list folds the title first, then the bar slides away (#226).
+        Box(Modifier.fillMaxSize().clipToBounds().then(if (expandable) Modifier.nestedScroll(collapsing) else Modifier).nestedScroll(bar)) {
+        val barHeight = with(LocalDensity.current) { bar.height.toDp() }
         // A drag from the start edge goes to the side bar, which follows the finger (#158).
-        SideBarEdge(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+        SideBarEdge(Modifier.fillMaxSize()) {
         HorizontalPager(
             pager,
             Modifier.fillMaxSize().nestedScroll(fab),
@@ -288,10 +294,75 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
                     }
                 }
             }) {
-                if (tabs[page].second == REDDIT_TAB) RedditNotificationsList(active = pager.currentPage == page, lists[page])
-                else InboxList(tabs[page].second, lists[page])
+                if (pages[page].where == REDDIT_TAB) RedditNotificationsList(active = pager.currentPage == page, lists[page], barHeight)
+                else InboxList(pages[page], lists[page], barHeight)
             }
         }
+        }
+        HidingTopBar(bar, Modifier.statusBarsPadding()) {
+            Column {
+                // Settings › Appearance › Top bar, as Posts and Explore (#214): Full, the
+                // round search bar with Inbox's buttons after it; Expandable, the title.
+                if (pushed) {
+                    // A page of its own: its title, with ← (no search bar: that's the tabs').
+                    CollapsingTitleBar(
+                        collapsing, "Inbox", hasNavigation = true, underStatusBar = false,
+                        navigation = {
+                            IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                        },
+                        actions = barActions,
+                    )
+                } else if (!expandable) {
+                    TabSearchBar(
+                        "Search Reddit", onSearch = { nav.push(Route.Search()) },
+                        // As on the other tabs (#295): the field grows out of it, only while shown.
+                        searchModifier = if (selected) Modifier.searchMorphSource() else Modifier,
+                        textModifier = if (selected) Modifier.searchMorphSourceText() else Modifier,
+                        actions = barActions,
+                    )
+                } else {
+                    // Expandable: the big title that folds into the bar as the list scrolls.
+                    CollapsingTitleBar(
+                        collapsing, "Inbox", hasNavigation = openSideBar != null, underStatusBar = false,
+                        navigation = { SideBarButton() }, actions = barActions,
+                    )
+                }
+                InboxChips(pages, pager.currentPage, unread) { scope.launch { pager.animateScrollToPage(it) } }
+            }
+        }
+        }
+    }
+}
+
+/** A chip of Inbox's row (#246): Reddit's [where] list, only its [kinds] when set. */
+private data class InboxPage(val label: String, val where: String, val kinds: Set<InboxKind>? = null)
+
+/**
+ * All, Unread, Replies, Mentions, Messages, Sent. Replies are All's comment and post
+ * replies (Reddit lists those two apart); Mentions are Reddit's own list of them.
+ */
+private val INBOX_PAGES = listOf(
+    InboxPage("All", "inbox"),
+    InboxPage("Unread", "unread"),
+    InboxPage("Replies", "inbox", setOf(InboxKind.COMMENT_REPLY, InboxKind.POST_REPLY)),
+    InboxPage("Mentions", "mentions"),
+    InboxPage("Messages", "messages"),
+    InboxPage("Sent", "sent"),
+)
+
+/** The chips, the one picked kept in view as you swipe between them. */
+@Composable
+private fun InboxChips(pages: List<InboxPage>, current: Int, unread: Int, onPick: (Int) -> Unit) {
+    val row = rememberLazyListState()
+    LaunchedEffect(current) { row.animateScrollToItem((current - 1).coerceAtLeast(0)) }
+    LazyRow(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        state = row,
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        itemsIndexed(pages, key = { _, p -> p.label }) { i, p ->
+            FeedChip(if (p.where == "unread" && unread > 0) "Unread · $unread" else p.label, i == current) { onPick(i) }
         }
     }
 }
@@ -303,30 +374,19 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
  */
 internal fun isSideBarDrag(dx: Float, dy: Float, rtl: Boolean): Boolean = (if (rtl) -dx else dx) > abs(dy)
 
-private val kindFilters = listOf("all" to "All", "replies" to "Replies", "mentions" to "Mentions", "messages" to "Messages")
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InboxList(where: String, listState: LazyListState) {
+private fun InboxList(page: InboxPage, listState: LazyListState, top: Dp) {
+    val where = page.where
     val nav = LocalNavigator.current
     val state by app.inbox.tab(where).collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    // Kind filter, only used on the "All" tab: all | replies | mentions | messages.
-    var kindFilter by rememberSaveable { mutableStateOf("all") }
 
     LaunchedEffect(where) { app.inbox.ensureLoaded(where) }
 
-    val items = remember(state.items, kindFilter, where) {
-        if (where != "inbox" || kindFilter == "all") state.items
-        else state.items.filter {
-            when (kindFilter) {
-                "replies" -> it.kind == InboxKind.COMMENT_REPLY || it.kind == InboxKind.POST_REPLY
-                "mentions" -> it.kind == InboxKind.MENTION
-                "messages" -> it.kind == InboxKind.MESSAGE
-                else -> true
-            }
-        }
+    val items = remember(state.items, page.kinds) {
+        page.kinds?.let { kinds -> state.items.filter { it.kind in kinds } } ?: state.items
     }
 
     // Load the next page as the end comes into view (asking again whenever a
@@ -340,10 +400,8 @@ private fun InboxList(where: String, listState: LazyListState) {
         }
     }
 
+    // Under the floating bar ([top] tall): the rows start below it and run up under it.
     Column(Modifier.fillMaxSize()) {
-        if (where == "inbox") {
-            ConnectedChoice(kindFilters, kindFilter, { kindFilter = it }, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp))
-        }
         RefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -354,14 +412,15 @@ private fun InboxList(where: String, listState: LazyListState) {
                 }
             },
             modifier = Modifier.fillMaxSize(),
+            indicatorPadding = top,
         ) {
             when {
-                state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = top), contentAlignment = Alignment.Center) {
                     Loading()
                 }
                 // A failed (re)load shows the error even over loaded items, as in
                 // Flutter (its AsyncError replaced the list); pull to retry.
-                state.error != null -> LazyColumn(Modifier.fillMaxSize()) {
+                state.error != null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top)) {
                     item {
                         Text(
                             "Could not load inbox.\n${friendlyError(state.error)}",
@@ -370,7 +429,7 @@ private fun InboxList(where: String, listState: LazyListState) {
                         )
                     }
                 }
-                items.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
+                items.isEmpty() -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top)) {
                     item {
                         Spacer(Modifier.height(120.dp))
                         Text("Nothing here", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -385,14 +444,29 @@ private fun InboxList(where: String, listState: LazyListState) {
                         Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
                     }
                     LaunchedEffect(firstKey) { if (wasAtTop) listState.scrollToItem(0) }
+                    val me = app.session.username
+                    val icons by app.authorAvatars.icons.collectAsStateWithLifecycle()
+                    // Messages: one row per person (#315); the rest under Today and Earlier.
+                    val people = remember(items, me, where) { if (where == "messages") conversations(items, me) else emptyList() }
+                    val days = remember(items, where) { if (where == "messages") emptyList() else byDay(items, System.currentTimeMillis()) }
                     LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 130.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = top + 4.dp, bottom = 130.dp),
                 ) {
-                    items(items, key = { it.fullname }, contentType = { "inbox" }) { item ->
-                        SwipeableInboxCard(item, onOpen = { open(nav, item) })
+                    if (where == "messages") {
+                        item(key = "people_top", contentType = "gap") { Spacer(Modifier.height(8.dp)) }
+                        itemsIndexed(people, key = { _, p -> "with_${p.with.key}" }, contentType = { _, _ -> "person" }) { i, p ->
+                            ConversationRow(p, icons, me, Modifier.inGroup(i, people.size)) {
+                                nav.push(Route.Conversation(p.with.key))
+                            }
+                        }
+                    }
+                    for ((day, rows) in days) {
+                        item(key = "day_${day.name}", contentType = "day") { DayHeader(day, first = day == days.first().first) }
+                        itemsIndexed(rows, key = { _, it -> it.fullname }, contentType = { _, _ -> "inbox" }) { i, item ->
+                            SwipeableInboxRow(item, icons, me, Modifier.inGroup(i, rows.size), onOpen = { open(nav, item) })
+                        }
                     }
                     if (state.loadingMore) {
                         item(key = "loadingMore", contentType = "loading") {
@@ -421,12 +495,30 @@ private fun open(nav: AppNavigator, item: InboxItem) {
     }
 }
 
+/** A row's place in a connected group, as Search's and Settings': round only where the group starts or ends. */
+private fun Modifier.inGroup(i: Int, count: Int): Modifier {
+    val top = if (i == 0) 24.dp else 4.dp
+    val bottom = if (i == count - 1) 24.dp else 4.dp
+    return padding(start = 12.dp, end = 12.dp, bottom = 2.dp).clip(RoundedCornerShape(top, top, bottom, bottom))
+}
+
+@Composable
+private fun DayHeader(day: InboxDay, first: Boolean) {
+    Text(
+        day.label,
+        Modifier.padding(start = 28.dp, top = if (first) 6.dp else 18.dp, bottom = 8.dp),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
 /**
  * Messages: swipe right = read/unread, swipe left = delete.
  * Comment replies/mentions: read/unread only (they can't be deleted).
  */
 @Composable
-private fun SwipeableInboxCard(item: InboxItem, onOpen: () -> Unit) {
+private fun SwipeableInboxRow(item: InboxItem, icons: Map<String, String>, me: String, modifier: Modifier, onOpen: () -> Unit) {
     // The feed's swipe (fires once on release, then springs back). The Material
     // dismiss box left rows stuck half-way and could fire repeatedly.
     val cs = MaterialTheme.colorScheme
@@ -443,42 +535,162 @@ private fun SwipeableInboxCard(item: InboxItem, onOpen: () -> Unit) {
             }
         } else null
     }
-    SwipeActions(start = start, end = end) { InboxCard(item, onOpen) }
+    SwipeActions(start = start, end = end, modifier = modifier) { InboxRow(item, icons, me, onOpen) }
 }
 
+/**
+ * One reply, mention or message (#315): who and where in one line, the title, a line of
+ * the text. A reply or mention shows the subreddit's picture with its author's on the
+ * corner; a message, its sender's. Unread: the row in the selected side-bar entry's
+ * colour (#120), and a dot.
+ */
 @Composable
-private fun InboxCard(item: InboxItem, onTap: () -> Unit) {
+private fun InboxRow(item: InboxItem, icons: Map<String, String>, me: String, onTap: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val (icon, label) = when (item.kind) {
-        InboxKind.MESSAGE -> Icons.Outlined.MailOutline to "Message"
-        InboxKind.COMMENT_REPLY -> Icons.AutoMirrored.Rounded.Reply to "Comment reply"
-        InboxKind.POST_REPLY -> Icons.Outlined.Forum to "Post reply"
-        InboxKind.MENTION -> Icons.Rounded.AlternateEmail to "Mention"
+    val bg = if (item.isNew) cs.secondaryContainer else cs.surfaceContainerLow
+    val mine = isMine(item, me)
+    // Yours (Sent): the person or subreddit it went to.
+    val toSub = mine && item.dest?.startsWith("#") == true
+    val who = if (mine) item.dest?.removePrefix("#") ?: item.author else item.author
+    LaunchedEffect(item.fullname) { if (!mine) app.authorAvatars.want(item.author, item.authorFullname) }
+    val action = when {
+        mine -> "You wrote to ${if (toSub) subredditName(who) else userName(who)}"
+        item.kind == InboxKind.COMMENT_REPLY -> "replied" + (item.subreddit?.let { " · ${subredditName(it)}" } ?: "")
+        item.kind == InboxKind.POST_REPLY -> "replied to your post"
+        item.kind == InboxKind.MENTION -> "mentioned you"
+        item.subreddit != null -> "messaged you · ${subredditName(item.subreddit)}"
+        else -> "messaged you"
     }
-    val heading = if (item.isMessage) item.subject.ifEmpty { "(no subject)" } else item.linkTitle ?: label
-    val snippet = remember(item.body) { item.body.replace('\n', ' ') }
-
-    // Unread: the whole card in the selected side-bar entry's colour, not just a dot (#120).
-    BloomCard(Modifier.fillMaxWidth(), onClick = onTap, color = if (item.isNew) cs.secondaryContainer else cs.surfaceContainerLow) {
-        Column(Modifier.padding(14.dp)) {
+    val title = if (item.isMessage) item.subject.ifEmpty { "(no subject)" } else item.linkTitle ?: ""
+    val snippet = remember(item.body) { InboxSnippet.of(item.body) }
+    Row(
+        Modifier.fillMaxWidth().background(bg).clickable(onClick = onTap).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(Modifier.size(44.dp)) {
+            val sub = item.subreddit.takeIf { !item.isMessage }
+            if (sub != null) {
+                LetterAvatar(sub, 40.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, imageUrl = SubredditIcons.icon(sub))
+                LetterAvatar(
+                    item.author, 24.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant,
+                    Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).border(2.dp, bg, CircleShape),
+                    imageUrl = icons[item.author.lowercase()],
+                )
+            } else {
+                LetterAvatar(
+                    who, 40.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, Modifier.align(Alignment.Center),
+                    imageUrl = if (mine) null else icons[item.author.lowercase()],
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, Modifier.size(16.dp), tint = cs.primary)
-                Spacer(Modifier.width(6.dp))
-                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = cs.primary)
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    "u/${item.author} · ${timeAgo(item.createdUtc)}",
+                    buildAnnotatedString {
+                        if (!mine) {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = cs.onSurface)) { append(userName(item.author)) }
+                            append(" ")
+                        }
+                        append(action)
+                    },
                     Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     color = cs.onSurfaceVariant,
                 )
+                Spacer(Modifier.width(8.dp))
+                Text(timeAgo(item.createdUtc), fontSize = 12.5.sp, color = cs.onSurfaceVariant)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(heading, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(snippet, maxLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onSurfaceVariant)
+            if (title.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(2.dp))
+            val media = snippet.media
+            if (media != null) {
+                // A reply that's only a GIF or a picture: its icon and the word, not the link (#313).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (media == InboxMedia.GIF) Icons.Outlined.GifBox else Icons.Outlined.Image, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Text(media.label, fontSize = 14.sp, color = cs.onSurfaceVariant)
+                }
+            } else {
+                Text(snippet.text, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, color = cs.onSurfaceVariant)
+            }
+        }
+        if (item.isNew) {
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.padding(top = 4.dp).size(10.dp).background(cs.primary, CircleShape))
+        }
+    }
+}
+
+/** One person's messages in the Messages list (#315): their newest, and how many are new. */
+@Composable
+private fun ConversationRow(p: Conversation, icons: Map<String, String>, me: String, modifier: Modifier, onTap: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg = if (p.unread > 0) cs.secondaryContainer else cs.surfaceContainerLow
+    LaunchedEffect(p.with.key) { if (!p.with.isSubreddit) app.authorAvatars.want(p.with.name, p.accountId) }
+    // Swipe right: their new messages read.
+    val start = remember(p.with.key, p.unread) {
+        if (p.unread > 0) SwipeSpec(Icons.Outlined.MarkEmailRead, Color(0xFF2E7D32)) { app.inbox.markReadMany(unreadIn(p.threads, me)) } else null
+    }
+    val last = p.latest
+    val preview = remember(last.body) { (if (isMine(last, me)) "You: " else "") + inboxPreview(last.body) }
+    SwipeActions(start = start, end = null, modifier = modifier) {
+        Row(
+            Modifier.fillMaxWidth().background(bg).clickable(onClick = onTap).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (p.with.isSubreddit) {
+                Box(Modifier.size(48.dp).background(cs.tertiaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Shield, null, tint = cs.onTertiaryContainer)
+                }
+            } else {
+                LetterAvatar(p.with.name, 48.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, imageUrl = icons[p.with.name.lowercase()])
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (p.with.isSubreddit) subredditName(p.with.name) else userName(p.with.name),
+                        Modifier.weight(1f),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        timeAgo(last.createdUtc),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (p.unread > 0) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (p.unread > 0) cs.primary else cs.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        preview,
+                        Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 14.sp,
+                        color = if (p.unread > 0) cs.onSurface else cs.onSurfaceVariant,
+                    )
+                    if (p.unread > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(cs.primary, CircleShape).padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(if (p.unread > 99) "99+" else "${p.unread}", color = cs.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -520,7 +732,7 @@ private const val REDDIT_TAB = "reddit"
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RedditNotificationsList(active: Boolean, listState: LazyListState) {
+private fun RedditNotificationsList(active: Boolean, listState: LazyListState, top: Dp) {
     val nav = LocalNavigator.current
     val state by app.redditNotifications.state.collectAsStateWithLifecycle()
     // Only when you're on this tab (the pager also builds its neighbour);
@@ -540,12 +752,13 @@ private fun RedditNotificationsList(active: Boolean, listState: LazyListState) {
             app.redditNotifications.refresh(force = true)
         },
         modifier = Modifier.fillMaxSize(),
+        indicatorPadding = top,
     ) {
         when (val s = state) {
-            null, RedditNotifications.State.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            null, RedditNotifications.State.Loading -> Box(Modifier.fillMaxSize().padding(top = top), contentAlignment = Alignment.Center) {
                 Loading()
             }
-            is RedditNotifications.State.Failed -> LazyColumn(Modifier.fillMaxSize()) {
+            is RedditNotifications.State.Failed -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top)) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
@@ -561,7 +774,7 @@ private fun RedditNotificationsList(active: Boolean, listState: LazyListState) {
             is RedditNotifications.State.Data -> LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 130.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = top + 4.dp, bottom = 130.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (s.items.isEmpty()) {

@@ -53,9 +53,48 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
 import xyz.draumaz.kestrel.app
+import xyz.draumaz.kestrel.settings.Settings
+import xyz.draumaz.kestrel.settings.autoplayAllowed
+import xyz.draumaz.kestrel.settings.autoplayMode
+import xyz.draumaz.kestrel.core.net.Redgifs
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
+
+/**
+ * Whether the current network is unmetered (Wi-Fi), for Autoplay "On Wi-Fi
+ * only". Compose state, so feeds recompose when it changes; true until known.
+ */
+object Unmetered {
+    var now by mutableStateOf(true)
+        private set
+    private var watching = false
+
+    fun watch(context: Context) {
+        if (watching) return
+        watching = true
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        fun of(caps: android.net.NetworkCapabilities?) = caps == null ||
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED)
+        now = of(cm.getNetworkCapabilities(cm.activeNetwork))
+        runCatching {
+            cm.registerDefaultNetworkCallback(
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                        now = of(caps)
+                    }
+                },
+                android.os.Handler(android.os.Looper.getMainLooper()),
+            )
+        }
+    }
+}
+
+/** Whether feed videos autoplay right now (Settings › Autoplay videos, and the network). */
+fun autoplayNow(s: Settings) = autoplayAllowed(autoplayMode(s.autoplayMedia, s.autoplayWifiOnly), Unmetered.now)
 
 /** True under a cover (e.g. an unrevealed NSFW blur): inline videos don't autoplay there. */
 val LocalMediaCovered = compositionLocalOf { false }
@@ -72,7 +111,8 @@ private const val VISIBLE_THRESHOLD = 0.6f
  * scrolled away and back resumes where it was. Main thread only.
  */
 class InlineVideoPool(private val context: Context) {
-    private class Candidate(var url: String, var fraction: Float, var muted: Boolean)
+    private class Candidate(var url: String, var fraction: Float, var muted: Boolean, var page: String?)
+    private val scope = MainScope()
 
     private var player: ExoPlayer? = null
     private val candidates = LinkedHashMap<Any, Candidate>()
@@ -141,10 +181,10 @@ class InlineVideoPool(private val context: Context) {
         player = p
     }
 
-    fun report(key: Any, url: String, fraction: Float, muted: Boolean) {
+    fun report(key: Any, url: String, fraction: Float, muted: Boolean, page: String? = null) {
         val c = candidates[key]
         if (c == null) {
-            candidates[key] = Candidate(url, fraction, muted)
+            candidates[key] = Candidate(url, fraction, muted, page)
         } else {
             if (c.url == url && c.fraction == fraction) return
             c.url = url
@@ -212,7 +252,22 @@ class InlineVideoPool(private val context: Context) {
         activeUrl = c.url
         _active.value = bestKey
         sound(pl, c.muted)
-        pl.setMediaItem(mediaItemFor(c.url), positions[c.url] ?: 0L)
+        val page = c.page
+        if (page != null && Redgifs.id(page) != null) {
+            // A RedGifs clip (#310): Reddit's copy ([Candidate.url]) is silent, so play
+            // RedGifs' own mobile file, which has the sound; Reddit's copy if that fails.
+            val url = c.url
+            scope.launch {
+                val src = Redgifs.resolve(page, hd = false) ?: url
+                if (activeUrl == url && _active.value == bestKey) start(pl, src, url)
+            }
+        } else {
+            start(pl, c.url, c.url)
+        }
+    }
+
+    private fun start(pl: ExoPlayer, src: String, url: String) {
+        pl.setMediaItem(mediaItemFor(src), positions[url] ?: 0L)
         pl.prepare()
         pl.playWhenReady = foreground && !covered
     }
@@ -225,10 +280,10 @@ class InlineVideoPool(private val context: Context) {
  * viewport). Respects Settings › autoplay media.
  */
 @Composable
-internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier, poster: String?) {
+internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier, poster: String?, page: String?) {
     val settings by remember { app.settings.state }.collectAsStateWithLifecycle()
     val covered = LocalMediaCovered.current
-    val canPlay = settings.autoplayMedia && !covered
+    val canPlay = autoplayNow(settings) && !covered
     val pool = remember { app.media.inlinePlayer }
     val key = remember { Any() }
     // Muted unless Settings › Autoplay with sound.
@@ -252,7 +307,7 @@ internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifie
                         val h = coords.size.height
                         val visible = if (h > 0 && coords.isAttached) coords.boundsInWindow().height / h else 0f
                         // Quantized, so scrolling doesn't recompute on every pixel.
-                        pool.report(key, currentUrl, (visible * 20).roundToInt() / 20f, muted)
+                        pool.report(key, currentUrl, (visible * 20).roundToInt() / 20f, muted, page)
                     }
                 } else Modifier,
             ),
@@ -282,7 +337,8 @@ internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifie
                     .graphicsLayer { this.alpha = alpha },
             )
             if (!firstFrame) {
-                Loading(Modifier.align(Alignment.Center).size(40.dp))
+                // White, as in the full-screen player (#272).
+                Loading(Modifier.align(Alignment.Center).size(40.dp), color = Color.White)
             }
             // Mute / unmute toggle.
             if (ready) {

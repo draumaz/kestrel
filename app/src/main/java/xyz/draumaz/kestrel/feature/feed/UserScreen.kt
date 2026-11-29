@@ -1,5 +1,21 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import xyz.draumaz.kestrel.nav.searchMorphSource
+import xyz.draumaz.kestrel.settings.HeaderHeight
+import xyz.draumaz.kestrel.settings.TopBarMode
+import xyz.draumaz.kestrel.ui.SearchIcon
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.MutableFloatState
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.drop
@@ -21,11 +37,13 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.foundation.clickable
+import xyz.draumaz.kestrel.feature.media.opensPicture
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -87,6 +105,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import xyz.draumaz.kestrel.ui.userName
 
 class UserAboutViewModel(private val username: String) : ViewModel() {
     private val _about = MutableStateFlow<Async<RedditUser>>(Async.Loading)
@@ -112,29 +131,53 @@ fun UserScreen(username: String) {
     val scope = rememberCoroutineScope()
     val me = currentSessionUsername()
     val isSelf = me.isNotEmpty() && me.equals(username, ignoreCase = true)
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    // Expandable, Medium or Tall: the community page's header, the banner under the status
+    // bar and the bar's buttons over it (#293); Folded and the Full bar keep the plain bar.
+    val bannerHeader = settings.topBarMode == TopBarMode.EXPANDABLE && settings.headerHeight != HeaderHeight.FOLDED
+    val actions: @Composable RowScope.() -> Unit = {
+        val share = { nav.share("https://reddit.com/user/$username") }
+        // Their posts, as your Profile's search finds yours; the search page grows out of it (#285).
+        if (bannerHeader) {
+            IconButton(onClick = { nav.push(Route.Search(query = "author:$username")) }, Modifier.searchMorphSource()) {
+                Icon(SearchIcon, "Search u/$username's posts")
+            }
+        }
+        // Your own page has only Share; anyone else's actions go in ⋯, like a
+        // subreddit's, instead of four icons crowding the name (#275).
+        if (isSelf) {
+            IconButton(onClick = share) { Icon(Icons.Outlined.Share, "Share") }
+        } else {
+            IconButton(onClick = {
+                showBarMenu(
+                    listOf(
+                        MenuAction(Icons.Rounded.MailOutline, "Send message") { nav.push(Route.ComposeMessage(to = username)) },
+                        MenuAction(Icons.Outlined.Share, "Share", onClick = share),
+                        // #221
+                        MenuAction(Icons.Outlined.Flag, "Report user") {
+                            scope.launch { showReportDialog("u/$username") { app.repository.reportUser(username, it) } }
+                        },
+                        MenuAction(Icons.Rounded.Block, "Block user") { scope.launch { confirmBlockUser(username) } },
+                    ),
+                )
+            }) { Icon(Icons.Rounded.MoreHoriz, "More") }
+        }
+    }
 
-    Scaffold(
-        topBar = {
-            BloomTopBar(
-                "u/$username",
-                actions = {
-                    if (!isSelf) {
-                        IconButton(onClick = { nav.push(Route.ComposeMessage(to = username)) }) {
-                            Icon(Icons.Rounded.MailOutline, "Send message")
-                        }
-                    }
-                    IconButton(onClick = { nav.share("https://reddit.com/user/$username") }) { Icon(Icons.Outlined.Share, "Share") }
-                    if (!isSelf) {
-                        IconButton(onClick = { scope.launch { showReportDialog("u/$username") { app.repository.reportUser(username, it) } } }) {
-                            Icon(Icons.Outlined.Flag, "Report user") // #221
-                        }
-                        IconButton(onClick = { scope.launch { confirmBlockUser(username) } }) {
-                            Icon(Icons.Rounded.Block, "Block user")
-                        }
-                    }
-                },
+    if (bannerHeader) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.surface) { _ ->
+            UserProfileBody(
+                username, Modifier.fillMaxSize(),
+                bannerBar = BannerBar(
+                    leading = { IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                    actions = actions,
+                ),
             )
-        },
+        }
+        return
+    }
+    Scaffold(
+        topBar = { BloomTopBar("u/$username", actions = actions) },
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         UserProfileBody(username, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()))
@@ -152,6 +195,12 @@ fun UserProfileBody(
     modifier: Modifier = Modifier,
     scrollTop: Flow<Int>? = null, // each new value: the list and header back to the top
     onSwitchAccount: (() -> Unit)? = null,
+    // How far the header is slid away (0 = all shown, only at a list's top): the Profile
+    // tab's big title opens again only then (#247).
+    headerOffsetState: MutableFloatState = remember { mutableFloatStateOf(0f) },
+    // The community page's header (#293): the banner under the status bar, this bar's
+    // buttons over it. Null: the plain header under the screen's own bar.
+    bannerBar: BannerBar? = null,
 ) {
     val scope = rememberCoroutineScope()
     val vm = viewModel(key = "user_$username") { UserAboutViewModel(username) }
@@ -185,7 +234,10 @@ fun UserProfileBody(
     // On each list, inside its pull-to-refresh: the header comes back before
     // a pull refreshes.
     var headerHeight by remember { mutableIntStateOf(0) }
-    var headerOffset by remember { mutableFloatStateOf(0f) }
+    var headerOffset by headerOffsetState
+    // Whether the list under the header is at its top, as the last scroll found it: the
+    // banner header (#293) opens again only then, and after the part under it is all back.
+    var listAtTop by remember { mutableStateOf(true) }
     val collapse = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -197,7 +249,9 @@ fun UserProfileBody(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y < 0) listAtTop = false
                 if (available.y <= 0) return Offset.Zero
+                listAtTop = true
                 val next = (headerOffset + available.y).coerceAtMost(0f)
                 val used = next - headerOffset
                 headerOffset = next
@@ -205,10 +259,28 @@ fun UserProfileBody(
             }
         }
     }
-    val listModifier = Modifier.nestedScroll(collapse)
-    LaunchedEffect(scrollTop) { scrollTop?.drop(1)?.collect { headerOffset = 0f } }
+    val user = (about as? Async.Data)?.value
+    // The community page's header (#298: the same one, not a look-alike): it folds first as a
+    // list scrolls, the picture and name sliding into the bar, then the rest slides away.
+    val title = rememberCollapsingTitle(extra = userHeaderExtra(user)) { listAtTop && headerOffset == 0f }
+    val listModifier = if (bannerBar == null) Modifier.nestedScroll(collapse) else Modifier.nestedScroll(title).nestedScroll(collapse)
+    LaunchedEffect(scrollTop) { scrollTop?.drop(1)?.collect { headerOffset = 0f; listAtTop = true } }
+    // Another tab's list may be anywhere: found out at its next scroll.
+    LaunchedEffect(pager.currentPage) { listAtTop = false }
 
-    Column(modifier) {
+    val cs = MaterialTheme.colorScheme
+    // "Followed u/x" / "Unfollowed u/x" after the round Follow, as Join's pill (#277).
+    var followPill by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(followPill) { if (followPill != null) { delay(3_000); followPill = null } }
+
+    Box(modifier) {
+    Column(Modifier.fillMaxSize()) {
+        if (bannerBar != null) {
+            UserHeaderBar(
+                title, username, user, canFollow = !isSelf && me.isNotEmpty(), onSwitchAccount, bannerBar,
+                onFollowed = { on -> followPill = "${if (on) "Followed" else "Unfollowed"} ${userName(username)}" },
+            )
+        }
         Column(
             Modifier.clipToBounds().layout { measurable, constraints ->
                 val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
@@ -222,7 +294,15 @@ fun UserProfileBody(
                     Loading()
                 }
                 is Async.Error -> Text("Could not load profile: ${friendlyError(a.error)}", Modifier.padding(16.dp))
-                is Async.Data -> ProfileHeader(a.value, canFollow = !isSelf && me.isNotEmpty(), onSwitchAccount)
+                // Under the banner header, only the user's description, as a community's (#277).
+                is Async.Data -> if (bannerBar != null) {
+                    if (a.value.description.isNotBlank()) {
+                        Column {
+                            AboutCard(a.value.description)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                } else ProfileHeader(a.value, canFollow = !isSelf && me.isNotEmpty(), onSwitchAccount)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -315,6 +395,22 @@ fun UserProfileBody(
             }
         }
     }
+    if (bannerBar != null) {
+        // Above the bottom bar, in the theme's inverse colours, as Join's.
+        AnimatedVisibility(
+            followPill != null,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            var last by remember { mutableStateOf("") }
+            followPill?.let { last = it }
+            Surface(shape = CircleShape, color = cs.inverseSurface, contentColor = cs.inverseOnSurface, shadowElevation = 6.dp) {
+                Text(last, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    }
 }
 
 @Composable
@@ -333,11 +429,15 @@ private fun ProfileHeader(user: RedditUser, canFollow: Boolean, onSwitchAccount:
     var following by remember(user.name) { mutableStateOf(user.following) }
     var busy by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        LetterAvatar(user.name, 60.dp, cs.primaryContainer, cs.onPrimaryContainer, imageUrl = user.iconUrl)
+        LetterAvatar(
+            user.name, 60.dp, cs.primaryContainer, cs.onPrimaryContainer, imageUrl = user.iconUrl,
+            // A tap opens the picture full screen (#279).
+            modifier = user.iconUrl?.let { icon -> Modifier.opensPicture(icon, "u/${user.name}") } ?: Modifier,
+        )
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             if (onSwitchAccount == null) {
-                Text("u/${user.name}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(userName(user.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             } else {
                 // Your name, with a ▾: the accounts (#144), as WhatsApp's.
                 Row(
@@ -346,7 +446,7 @@ private fun ProfileHeader(user: RedditUser, canFollow: Boolean, onSwitchAccount:
                         .clickable(onClickLabel = "Switch or add account", onClick = onSwitchAccount),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("u/${user.name}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(userName(user.name), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Rounded.KeyboardArrowDown, null, tint = cs.onSurfaceVariant)
                 }
             }

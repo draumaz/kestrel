@@ -7,7 +7,6 @@ import xyz.draumaz.kestrel.feature.feed.rememberHidingBar
 import xyz.draumaz.kestrel.feature.feed.rememberSizedRequest
 import androidx.compose.material3.LocalContentColor
 import xyz.draumaz.kestrel.feature.feed.calmSegmentShape
-import xyz.draumaz.kestrel.ui.popOn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.ripple
 import androidx.compose.foundation.selection.toggleable
@@ -125,12 +124,14 @@ import xyz.draumaz.kestrel.core.compactNumber
 import xyz.draumaz.kestrel.feature.feed.Async
 import xyz.draumaz.kestrel.feature.feed.LetterAvatar
 import xyz.draumaz.kestrel.feature.feed.Tile
-import xyz.draumaz.kestrel.feature.feed.PillTextField
-import xyz.draumaz.kestrel.feature.feed.SearchPill
 import xyz.draumaz.kestrel.feature.feed.SectionHeader
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
+import xyz.draumaz.kestrel.nav.searchMorphSource
+import xyz.draumaz.kestrel.nav.searchMorphSourceText
+import xyz.draumaz.kestrel.feature.feed.PillTextField
+import xyz.draumaz.kestrel.feature.feed.SearchPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,8 +169,12 @@ class SubscriptionsViewModel : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ExploreTab() {
+internal fun ExploreTab(selected: Boolean = true) {
     val cs = MaterialTheme.colorScheme
+    // What the Search screen's field grows out of, as on Posts (#295). Only while this tab
+    // is shown: a kept-alive hidden tab mustn't be the source.
+    val searchSource = if (selected) Modifier.searchMorphSource() else Modifier
+    val searchText = if (selected) Modifier.searchMorphSourceText() else Modifier
     val nav = LocalNavigator.current
     val vm = viewModel { SubscriptionsViewModel() }
     val subs by vm.subs.collectAsStateWithLifecycle()
@@ -443,7 +448,7 @@ internal fun ExploreTab() {
                             .toggleable(favOnly, interaction, ripple(), role = Role.Switch) { favOnly = it },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (favOnly) Icons.Rounded.Star else Icons.Rounded.StarBorder, "Favorites only", Modifier.popOn(favOnly), tint = fg)
+                        Icon(if (favOnly) Icons.Rounded.Star else Icons.Rounded.StarBorder, "Favorites only", tint = fg)
                     }
                 }
             }
@@ -504,7 +509,7 @@ internal fun ExploreTab() {
     if (expandable) {
         HidingTopBar(bar, Modifier.statusBarsPadding()) {
             CollapsingTitleBar(collapsing, "Explore", hasNavigation = sideBar, underStatusBar = false, navigation = { SideBarButton() }) {
-                IconButton(onClick = { nav.push(Route.Search()) }) { Icon(SearchIcon, "Search communities & posts") }
+                IconButton(onClick = { nav.push(Route.Search()) }, modifier = searchSource) { Icon(SearchIcon, "Search communities & posts") }
                 // The side bar always has Settings (#145).
                 if (!sideBar) SettingsButton()
             }
@@ -512,7 +517,7 @@ internal fun ExploreTab() {
     } else {
         HidingTopBar(bar, Modifier.statusBarsPadding()) {
             // Home's Full bar (#172): your picture opens its menu, less Browse media (a feed's).
-            FullTopBar(currentUser()) { showFloatingToolbar(nav, currentUser(), null, compact = true) }
+            FullTopBar(currentUser(), searchSource, searchText) { showFloatingToolbar(nav, currentUser(), null, compact = true) }
         }
     }
     }
@@ -649,13 +654,14 @@ private fun LazyListScope.subscriptionSections(
                 }
             }
             // No star on ones you aren't subscribed to. Long-press: remove just this one (#123).
+            // Show all / Show less: the rows fade in and out and the rest moves, not a jump (#244).
             itemsIndexed(shown, key = { _, it -> "recent_${it.name}" }, contentType = { _, _ -> "sub" }) { i, sub ->
-                Box(Modifier.segment(first = i == 0, last = !folds && i == shown.lastIndex)) {
+                Box(Modifier.animateItem().segment(first = i == 0, last = !folds && i == shown.lastIndex)) {
                     SubredditRow(sub, onOpen, if (sub.name.lowercase() in byName) onStar else null, visits = visits[sub.name.lowercase()]) { onRemoveRecent(sub) }
                 }
             }
             if (folds) item(key = "recent_more") {
-                Box(Modifier.segment(first = false, last = true).padding(horizontal = 8.dp)) {
+                Box(Modifier.animateItem().segment(first = false, last = true).padding(horizontal = 8.dp)) {
                     TextButton(onClick = onRecentAll, Modifier.fillMaxWidth()) { Text(if (recentAll) "Show less" else "Show all ${recent.size}") }
                 }
             }

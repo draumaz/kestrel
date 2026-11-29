@@ -1,5 +1,27 @@
 package xyz.draumaz.kestrel.feature.post
 
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.rounded.Add
+import xyz.draumaz.kestrel.feature.feed.JOIN
+import xyz.draumaz.kestrel.feature.feed.PosterBadge
+import androidx.compose.foundation.layout.offset
+import xyz.draumaz.kestrel.ui.theme.corner
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
+import kotlin.math.sign
 import xyz.draumaz.kestrel.ui.theme.ScaledText
 import xyz.draumaz.kestrel.ui.theme.TextKind
 import androidx.compose.material.icons.outlined.EmojiEvents
@@ -103,7 +125,6 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Delete
@@ -137,6 +158,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -232,6 +259,7 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
+import xyz.draumaz.kestrel.ui.userName
 
 /** Depth-edge colors (rotate by nesting level). */
 private val railColors = listOf(
@@ -280,6 +308,8 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     val scope = rememberCoroutineScope()
     // Reopens where you left off (#179); a link to one comment opens on that comment instead.
     var backNotice by remember { mutableStateOf(false) }
+    // The "single thread" capsule, swiped away (#264).
+    var pillDismissed by rememberSaveable { mutableStateOf(false) }
     if (focusCommentId == null) ThreadPosition(postId, listState, flat, settled = !ui.loading && !ui.fullPagePending) { backNotice = true }
     val haptic = LocalHapticFeedback.current
 
@@ -470,7 +500,6 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).nestedScroll(fab)) {
             when {
                 thread != null -> Column(Modifier.fillMaxSize()) {
-                    if (focusCommentId != null) FocusBanner { nav.pop(); nav.push(Route.Post(subreddit, postId)) }
                     RefreshBox(isRefreshing = ui.refreshing, onRefresh = vm::refresh, modifier = Modifier.weight(1f)) {
                         CommentList(
                             thread = thread,
@@ -501,6 +530,13 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     }
                 }
             }
+            if (thread != null && focusCommentId != null) {
+                SingleThreadPill(
+                    visible = !pillDismissed,
+                    onShowAll = { nav.pop(); nav.push(Route.Post(subreddit, postId)) },
+                    onDismiss = { pillDismissed = true },
+                )
+            }
             BackWhereYouLeftOff(
                 backNotice,
                 listState,
@@ -529,7 +565,8 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
  */
 @Composable
 private fun ThreadPosition(postId: String, listState: LazyListState, flat: List<Comment>, settled: Boolean, onResumed: () -> Unit) {
-    val resumeAt = remember(postId) { app.threadVisits.lastPosition(postId) }
+    // Settings › Reopen threads where you left off (#269): off, every thread opens at the top.
+    val resumeAt = remember(postId) { if (app.settings.value.resumeThreads) app.threadVisits.lastPosition(postId) else null }
     // Once a visit: not again on coming back from a profile or a link opened from here.
     var resumed by rememberSaveable(postId) { mutableStateOf(resumeAt == null) }
     LaunchedEffect(flat, settled) {
@@ -565,7 +602,8 @@ private fun ThreadPosition(postId: String, listState: LazyListState, flat: List<
 
 /**
  * "Back where you left off · Top", at the top of the thread for a few seconds or until you
- * scroll. It was a snackbar, which covered the thread's buttons at the bottom (#223).
+ * scroll, or swipe it sideways (#264). It was a snackbar, which covered the thread's buttons
+ * at the bottom (#223).
  */
 @Composable
 private fun BoxScope.BackWhereYouLeftOff(visible: Boolean, listState: LazyListState, onTop: () -> Unit, onDone: () -> Unit) {
@@ -575,13 +613,43 @@ private fun BoxScope.BackWhereYouLeftOff(visible: Boolean, listState: LazyListSt
         if (dragged) onDone() else { delay(4000); onDone() }
     }
     AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), enter = fadeIn(), exit = fadeOut()) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, shadowElevation = 3.dp) {
+        Surface(Modifier.swipeAway(onDone), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, shadowElevation = 3.dp) {
             Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Back where you left off", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 TextButton(onClick = onTop) { Text("Top") }
             }
         }
     }
+}
+
+/**
+ * A floating capsule follows a sideways swipe and, swiped far or fast enough, goes (#264).
+ * Drag deltas land on the state at once, so a swipe let go short of dismissing always
+ * springs back (#269: launched per-delta updates could land after the spring-back started
+ * and cancel it, leaving the capsule off to the side). The fade modulates alpha in place,
+ * not through an offscreen layer, which cut the shadow off to a rectangle (#269).
+ */
+@Composable
+private fun Modifier.swipeAway(onDismiss: () -> Unit): Modifier {
+    var x by remember { mutableFloatStateOf(0f) }
+    val far = with(LocalDensity.current) { 96.dp.toPx() }
+    return graphicsLayer {
+        translationX = x
+        alpha = 1f - (abs(x) / (far * 2)).coerceIn(0f, 1f)
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }.draggable(
+        rememberDraggableState { d -> x += d },
+        Orientation.Horizontal,
+        onDragStopped = { v ->
+            if (abs(x) > far || abs(v) > 1500f) {
+                val dir = if (x != 0f) sign(x) else sign(v)
+                onDismiss()
+                animate(x, dir * far * 3, v) { value, _ -> x = value }
+            } else {
+                animate(x, 0f, v) { value, _ -> x = value }
+            }
+        },
+    )
 }
 
 /** Pause/resume reading time with the screen; learn when another screen covers it. */
@@ -655,14 +723,17 @@ class ThreadDwell(postId: String) : androidx.lifecycle.ViewModel() {
     }
 }
 
-/** Row actions for the comment list, in one stable object (rows stay skippable). */
+/**
+ * Row actions for the comment list, in one stable object (rows stay skippable).
+ * [vm] null: Settings › Appearance's sample thread, which draws real rows but never acts.
+ */
 @Stable
-private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, val scope: CoroutineScope) {
+private class ThreadActions(val vm: CommentsViewModel?, val nav: AppNavigator, val scope: CoroutineScope) {
     var post: Post? = null
     var flat: List<Comment> = emptyList()
 
-    fun toggle(c: Comment) = vm.toggleCollapse(c.id)
-    fun unfold(c: Comment) = vm.unfold(c.id)
+    fun toggle(c: Comment) { vm?.toggleCollapse(c.id) }
+    fun unfold(c: Comment) { vm?.unfold(c.id) }
 
     fun loadMore(c: Comment) {
         val p = post ?: return
@@ -672,7 +743,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
         if (c.moreChildren.isEmpty() && c.parentId.startsWith("t1_")) {
             nav.openPost(p, focusCommentId = c.parentId.removePrefix("t1_"))
         } else {
-            vm.loadMore(c)
+            vm?.loadMore(c)
         }
     }
 
@@ -681,7 +752,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
 
     private fun onReplied(parent: String, reply: Comment) {
         val p = post ?: return
-        vm.insertReply(parent, reply)
+        vm?.insertReply(parent, reply)
         // The new comment lands at the top of the thread or under its parent —
         // often off-screen, so it looked like nothing happened. Bring it in.
         reveal(reply.fullname)
@@ -700,7 +771,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
     }
 
     fun edit(c: Comment) {
-        scope.launch { showEditSheet(c.fullname, c.body)?.let { vm.applyEdit(c.fullname, it) } }
+        scope.launch { showEditSheet(c.fullname, c.body)?.let { vm?.applyEdit(c.fullname, it) } }
     }
 
     fun delete(c: Comment) {
@@ -708,7 +779,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
             if (!confirmDelete("comment")) return@launch
             try {
                 app.repository.deleteThing(c.fullname)
-                vm.removeComment(c.fullname)
+                vm?.removeComment(c.fullname)
             } catch (e: Exception) {
                 nav.showActionError("delete", e)
             }
@@ -720,7 +791,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
         val target = if (current == dir) 0 else dir
         // Upvoting comments says you're into this thread's subreddit.
         if (target == 1) post?.let { app.forYou.learner.commentUpvote(it) }
-        vm.updateComment(c.fullname) {
+        vm?.updateComment(c.fullname) {
             it.copy(score = it.score + target - current, likes = when (target) { 1 -> true; -1 -> false; else -> null })
         }
         app.commentVotes.setVote(c, target)
@@ -728,7 +799,7 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
             try {
                 app.repository.vote(c.fullname, target)
             } catch (e: Exception) {
-                vm.updateComment(c.fullname) { it.copy(score = c.score, likes = c.likes) }
+                vm?.updateComment(c.fullname) { it.copy(score = c.score, likes = c.likes) }
                 app.commentVotes.setVote(c, current)
                 nav.showActionError("vote", e)
             }
@@ -737,12 +808,12 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
 
     fun toggleSave(c: Comment) {
         val next = !c.saved
-        vm.updateComment(c.fullname) { it.copy(saved = next) }
+        vm?.updateComment(c.fullname) { it.copy(saved = next) }
         scope.launch {
             try {
                 app.repository.setSaved(c.fullname, next)
             } catch (e: Exception) {
-                vm.updateComment(c.fullname) { it.copy(saved = !next) }
+                vm?.updateComment(c.fullname) { it.copy(saved = !next) }
                 nav.showActionError(if (next) "save" else "unsave", e)
             }
         }
@@ -762,8 +833,10 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
     var translatedComments: Set<String> = emptySet()
 
     /** ⋯ → Translate / Show original on one comment. */
-    fun translate(c: Comment) = vm.translateComment(c.fullname) { targets ->
-        pickOption(targets.map { PickOption(it, "Translate to ${Translate.languageName(it)}") }, null)
+    fun translate(c: Comment) {
+        vm?.translateComment(c.fullname) { targets ->
+            pickOption(targets.map { PickOption(it, "Translate to ${Translate.languageName(it)}") }, null)
+        }
     }
 
     fun block(c: Comment) {
@@ -777,8 +850,8 @@ private class ThreadActions(val vm: CommentsViewModel, val nav: AppNavigator, va
     fun mod(c: Comment, doneMsg: String, action: suspend (xyz.draumaz.kestrel.data.RedditRepository) -> Unit) {
         scope.launch {
             if (!modAction(doneMsg, action)) return@launch
-            if (doneMsg.startsWith("Distinguished")) vm.updateComment(c.fullname) { it.copy(distinguished = "moderator") }
-            else if (doneMsg.startsWith("Undistinguished")) vm.updateComment(c.fullname) { it.copy(distinguished = null) }
+            if (doneMsg.startsWith("Distinguished")) vm?.updateComment(c.fullname) { it.copy(distinguished = "moderator") }
+            else if (doneMsg.startsWith("Undistinguished")) vm?.updateComment(c.fullname) { it.copy(distinguished = null) }
         }
     }
 }
@@ -832,6 +905,7 @@ private fun CommentList(
                     val first = i == 0 || c.depth == 0
                     val last = i == flat.lastIndex || flat[i + 1].depth == 0
                     val rails = CalmRails(c.depth, prev = if (i == 0) 0 else flat[i - 1].depth, next = if (i == flat.lastIndex) 0 else flat[i + 1].depth)
+                    Box(Modifier.animateItem(commentFadeIn, commentMove, commentFadeOut)) {
                     CalmThreadRow(first, last, highlighted = currentMatchId == c.fullname) {
                         if (c.isMore) {
                             Box(Modifier.fillMaxWidth().calmRails(rails)) {
@@ -857,9 +931,11 @@ private fun CommentList(
                             }
                         }
                     }
+                    }
                 }
             } else {
                 items(flat, key = { it.fullname }, contentType = { if (it.isMore) "more" else "comment" }) { c ->
+                    Box(Modifier.animateItem(commentFadeIn, commentMove, commentFadeOut)) {
                     if (c.isMore) {
                         MoreRow(c, loading = c.fullname in thread.loadingMore, onClick = { actions.loadMore(c) })
                     } else {
@@ -877,11 +953,21 @@ private fun CommentList(
                             if (CommentTree.folded(c.id) in thread.collapsed && c.id !in thread.collapsed) FoldedReplies(c, actions)
                         }
                     }
+                    }
                 }
             }
         }
     }
 }
+
+// Collapsing / expanding a thread (#273): its replies fade out / in and the comments
+// below slide up / down, instead of the list jumping. animateItem only runs on changes.
+private val commentFadeIn = androidx.compose.animation.core.tween<Float>(220)
+private val commentFadeOut = androidx.compose.animation.core.tween<Float>(160)
+private val commentMove = androidx.compose.animation.core.spring(
+    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+    visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+)
 
 /** Where volume presses go while a thread is on screen (Settings → Volume keys move between comments). */
 object VolumeKeys {
@@ -900,21 +986,25 @@ private fun FoldedReplies(c: Comment, actions: ThreadActions) {
     }
 }
 
-/** Single-comment view (from an inbox reply / permalink): "Show all" opens the whole thread. */
+/**
+ * Single-comment view (from an inbox reply / permalink): "Show all" opens the whole thread.
+ * A floating capsule like "Back where you left off" (#253), not a full-width banner: it takes
+ * no room in the thread and stays while you scroll; swipe it sideways to put it away (#264).
+ */
 @Composable
-private fun FocusBanner(onShowAll: () -> Unit) {
+private fun BoxScope.SingleThreadPill(visible: Boolean, onShowAll: () -> Unit, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Surface(color = cs.secondaryContainer, modifier = Modifier.fillMaxWidth().clickable(onClick = onShowAll)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.SubdirectoryArrowRight, null, Modifier.size(18.dp), tint = cs.onSecondaryContainer)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Viewing a single comment thread",
-                Modifier.weight(1f),
-                color = cs.onSecondaryContainer,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text("Show all", color = cs.primary, fontWeight = FontWeight.Bold)
+    AnimatedVisibility(
+        visible,
+        Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+        enter = fadeIn() + slideInVertically { -it },
+        exit = fadeOut() + slideOutVertically { -it },
+    ) {
+        Surface(Modifier.swipeAway(onDismiss), shape = CircleShape, color = cs.secondaryContainer, shadowElevation = 3.dp) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Viewing a single thread", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
+                TextButton(onClick = onShowAll) { Text("Show all") }
+            }
         }
     }
 }
@@ -1219,7 +1309,7 @@ private fun PostHeader(post: Post, fresh: Boolean, translate: (@Composable (Dp) 
         Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "u/${p.author} · ${timeAgo(p.createdUtc)}",
+                "${userName(p.author)} · ${timeAgo(p.createdUtc)}",
                 Modifier.clickable { nav.openUser(p.author) },
                 fontSize = 12.sp,
                 color = cs.onSurfaceVariant,
@@ -1314,14 +1404,20 @@ private fun CalmPostHeader(
 
     Column(Modifier.fillMaxWidth().then(glow).padding(start = 20.dp, top = 4.dp, end = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LetterAvatar(
-                p.subreddit,
-                size = 40.dp,
-                container = cs.secondaryContainer,
-                content = cs.onSecondaryContainer,
-                imageUrl = about?.iconUrl,
-                modifier = Modifier.clickable { nav.openSubreddit(p.subreddit) },
-            )
+            Box {
+                LetterAvatar(
+                    p.subreddit,
+                    size = 40.dp,
+                    container = cs.secondaryContainer,
+                    content = cs.onSecondaryContainer,
+                    imageUrl = about?.iconUrl,
+                    modifier = Modifier.clickable { nav.openSubreddit(p.subreddit) },
+                )
+                // The poster's picture on the community's, as on the cards (#306).
+                if (app.settings.value.postAvatars) {
+                    PosterBadge(p, 18.dp, cs.surface, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1334,7 +1430,7 @@ private fun CalmPostHeader(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "u/${p.author} · ${timeAgo(p.createdUtc)}",
+                        "${userName(p.author)} · ${timeAgo(p.createdUtc)}",
                         Modifier.clickable { nav.openUser(p.author) },
                         fontSize = 12.5.sp,
                         color = cs.onSurfaceVariant,
@@ -1349,27 +1445,28 @@ private fun CalmPostHeader(
             }
             if (signedIn && joined != null) {
                 Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(cs.secondaryContainer)
-                        .clickable {
-                            val next = !joined
-                            joinedOverride = next
-                            app.scope.launch {
-                                try {
-                                    app.repository.setSubscribed(p.subreddit, next)
-                                } catch (e: Exception) {
-                                    joinedOverride = !next
-                                    nav.showActionError(if (next) "join" else "leave", e)
-                                }
+                // + to join, ✓ to leave, as on the community page (#277, #306).
+                val label = subredditName(p.subredditPrefixed.ifEmpty { "r/${p.subreddit}" })
+                FilledTonalIconToggleButton(
+                    checked = joined,
+                    onCheckedChange = { next ->
+                        joinedOverride = next
+                        app.scope.launch {
+                            try {
+                                app.repository.setSubscribed(p.subreddit, next)
+                            } catch (e: Exception) {
+                                joinedOverride = !next
+                                nav.showActionError(if (next) "join" else "leave", e)
                             }
                         }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
+                    },
+                    modifier = Modifier.size(JOIN).semantics { contentDescription = if (joined) "Leave $label" else "Join $label" },
                 ) {
-                    Text(if (joined) "Joined" else "Join", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = cs.onSecondaryContainer)
+                    AnimatedContent(
+                        joined,
+                        transitionSpec = { (scaleIn(initialScale = 0.5f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.5f) + fadeOut()) },
+                        label = "join",
+                    ) { j -> Icon(if (j) Icons.Rounded.Check else Icons.Rounded.Add, null) }
                 }
             }
         }
@@ -1423,7 +1520,6 @@ private fun CalmPostHeader(
                 toggleSave,
                 size = 40.dp,
                 iconSize = 20.dp,
-                pop = saved,
             )
         }
         Text(
@@ -1455,6 +1551,7 @@ private fun openMedia(p: Post, nav: AppNavigator) {
 @Composable
 private fun PostMedia(p: Post, nav: AppNavigator, radius: androidx.compose.ui.unit.Dp = 16.dp) {
     if (p.type == PostType.SELF) return
+    val shape = RoundedCornerShape(corner(radius)) // Settings › Corner roundness (#283)
     val cs = MaterialTheme.colorScheme
     val blurNsfw by app.settings.state.collectAsState()
     val blur = (p.over18 && blurNsfw.blurNsfw) || p.spoiler
@@ -1464,8 +1561,8 @@ private fun PostMedia(p: Post, nav: AppNavigator, radius: androidx.compose.ui.un
         // swipes, and the first tap reveals them all.
         val cover = if (blur) label else null
         Box(Modifier.padding(bottom = 12.dp)) {
-            if (p.gallery.size > 1) GalleryM3Carousel(p.gallery, title = p.title, cover = cover)
-            else GalleryCarousel(p.gallery, if (radius != 16.dp) Modifier.clip(RoundedCornerShape(radius)) else Modifier, title = p.title, cover = cover)
+            if (p.gallery.size > 1) GalleryM3Carousel(p.gallery, title = p.title, cover = cover, revealKey = p.id)
+            else GalleryCarousel(p.gallery, title = p.title, shape = shape, cover = cover, revealKey = p.id)
         }
         return
     }
@@ -1476,7 +1573,7 @@ private fun PostMedia(p: Post, nav: AppNavigator, radius: androidx.compose.ui.un
             val w = p.previewWidth
             val h = p.previewHeight
             val aspect = if (w != null && h != null && h > 0) (w.toFloat() / h).coerceIn(0.5f, 2f) else 16f / 9f
-            NsfwBlur(blur, Modifier.padding(bottom = 8.dp), blurredImageUrl = p.blurredPreviewUrl, label = label) {
+            NsfwBlur(blur, Modifier.padding(bottom = 8.dp), blurredImageUrl = p.blurredPreviewUrl, revealKey = p.id, label = label, shape = shape) {
                 AsyncImage(
                     model = preview,
                     contentDescription = p.title,
@@ -1484,7 +1581,7 @@ private fun PostMedia(p: Post, nav: AppNavigator, radius: androidx.compose.ui.un
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(aspect)
-                        .clip(RoundedCornerShape(radius))
+                        .clip(shape)
                         .background(cs.surfaceContainerHighest)
                         .clickable { openMedia(p, nav) },
                 )
@@ -1504,12 +1601,12 @@ private fun PostMedia(p: Post, nav: AppNavigator, radius: androidx.compose.ui.un
     val w = p.previewWidth
     val h = p.previewHeight
     val aspect = if (w != null && h != null && h > 0) (w.toFloat() / h).coerceIn(0.5f, 2f) else 16f / 9f
-    NsfwBlur(blur, Modifier.padding(bottom = 12.dp), blurredImageUrl = p.blurredPreviewUrl, label = label) {
+    NsfwBlur(blur, Modifier.padding(bottom = 12.dp), blurredImageUrl = p.blurredPreviewUrl, revealKey = p.id, label = label, shape = shape) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspect)
-                .clip(RoundedCornerShape(radius))
+                .clip(shape)
                 .background(cs.surfaceContainerHighest)
                 .clickable { openMedia(p, nav) },
             contentAlignment = Alignment.Center,
@@ -1614,6 +1711,13 @@ private fun CommentTile(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val shape = RoundedCornerShape(14.dp)
     val toggle = { actions.toggle(comment) }
+    // Comment buttons only on tap (#239): a tap shows or hides them (a long-press when
+    // a tap collapses), so long-press still collapses for everyone else.
+    val buttonsOnTap = settings.commentButtonsOnTap
+    var buttonsShown by remember(comment.id) { mutableStateOf(false) }
+    val showButtons = !buttonsOnTap || buttonsShown
+    val reveal = { buttonsShown = !buttonsShown }
+    val revealOnLongPress = buttonsOnTap && tapToCollapse
 
     /** What a swipe on this comment does, per Settings → Swipe actions. */
     fun swipe(a: SwipeAction): SwipeSpec? = when (a) {
@@ -1655,10 +1759,10 @@ private fun CommentTile(
                 Modifier
                     .fillMaxWidth()
                     .combinedClickable(
-                        onClick = { if (collapsed || tapToCollapse) toggle() },
+                        onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            toggle()
+                            if (revealOnLongPress && !collapsed) reveal() else toggle()
                         },
                     )
                     .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 4.dp),
@@ -1674,7 +1778,7 @@ private fun CommentTile(
                     AuthorDot(comment.author, 20)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "u/${comment.author}",
+                        userName(comment.author),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = nameColor,
@@ -1696,6 +1800,16 @@ private fun CommentTile(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text("· ${timeAgo(comment.createdUtc)}", fontSize = 12.5.sp, color = cs.onSurfaceVariant, maxLines = 1)
+                // The row with the score is hidden: the score sits here (#239), fading in and
+                // out as the buttons hide and show (#244).
+                if (buttonsOnTap) AnimatedVisibility(!showButtons, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                    Text(
+                        "  · " + (if (comment.scoreHidden) "–" else compactNumber(comment.score)) + " points",
+                        fontSize = 12.5.sp,
+                        color = when (comment.likes) { true -> votes.up; false -> votes.down; null -> cs.onSurfaceVariant },
+                        maxLines = 1,
+                    )
+                }
                 if (isNew) {
                     Spacer(Modifier.width(6.dp))
                     Badge("NEW", cs.tertiaryContainer, cs.onTertiaryContainer, 10.5.sp)
@@ -1709,7 +1823,7 @@ private fun CommentTile(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .then(if (tapToCollapse) Modifier.clickable(indication = null, interactionSource = null, onClick = toggle) else Modifier)
+                        .then(commentBodyTap(tapToCollapse, buttonsOnTap, revealOnLongPress, toggle, reveal))
                         .padding(horizontal = 12.dp),
                 ) {
                     // Plain text, not selectable: a selectable paragraph is far
@@ -1718,7 +1832,13 @@ private fun CommentTile(
                     // "Copy text" is in the ⋯ menu.
                     ScaledText(TextKind.COMMENT) { BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3) }
                 }
-                CommentActionsRow(comment, isOwn, actions)
+                if (!buttonsOnTap) {
+                    CommentActionsRow(comment, isOwn, actions)
+                } else {
+                    // Shown and hidden with a slide and fade, not a jump (#244).
+                    AnimatedVisibility(showButtons, enter = commentButtonsIn, exit = commentButtonsOut) { CommentActionsRow(comment, isOwn, actions) }
+                    AnimatedVisibility(!showButtons, enter = commentButtonsIn, exit = commentButtonsOut) { Spacer(Modifier.height(8.dp)) }
+                }
             } else {
                 Text(
                     comment.body.replace('\n', ' '),
@@ -2057,9 +2177,15 @@ private fun CalmCommentRow(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val toggle = { actions.toggle(comment) }
     val up = comment.likes == true
+    // Comment buttons only on tap (#239): a tap shows or hides them (a long-press when
+    // a tap collapses), so long-press still collapses for everyone else.
+    val buttonsOnTap = settings.commentButtonsOnTap
+    var buttonsShown by remember(comment.id) { mutableStateOf(false) }
+    val showButtons = !buttonsOnTap || buttonsShown
+    val reveal = { buttonsShown = !buttonsShown }
+    val revealOnLongPress = buttonsOnTap && tapToCollapse
     val down = comment.likes == false
     val voteEdge = if (!settings.voteEdge) null else if (up) votes.up else if (down) votes.down else null
-    var menu by remember { mutableStateOf(false) }
 
     fun swipe(a: SwipeAction): SwipeSpec? = when (a) {
         SwipeAction.UPVOTE -> SwipeSpec(a.icon, votes.up) { actions.vote(comment, 1) }
@@ -2097,10 +2223,10 @@ private fun CalmCommentRow(
                 Modifier
                     .fillMaxWidth()
                     .combinedClickable(
-                        onClick = { if (collapsed || tapToCollapse) toggle() },
+                        onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            toggle()
+                            if (revealOnLongPress && !collapsed) reveal() else toggle()
                         },
                     ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2136,6 +2262,16 @@ private fun CalmCommentRow(
                 }
                 Spacer(Modifier.width(6.dp))
                 Text("· ${timeAgo(comment.createdUtc)}", fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1)
+                // The row with the score is hidden: the score sits here (#239), fading in and
+                // out as the buttons hide and show (#244).
+                if (buttonsOnTap) AnimatedVisibility(!showButtons, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                    Text(
+                        "  · " + (if (comment.scoreHidden) "–" else compactNumber(comment.score)) + " points",
+                        fontSize = 13.sp,
+                        color = when (comment.likes) { true -> votes.up; false -> votes.down; null -> cs.onSurfaceVariant },
+                        maxLines = 1,
+                    )
+                }
                 if (isNew) {
                     Spacer(Modifier.width(6.dp))
                     Badge("NEW", cs.tertiaryContainer, cs.onTertiaryContainer, 10.5.sp)
@@ -2161,13 +2297,28 @@ private fun CalmCommentRow(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
-                    .then(if (tapToCollapse) Modifier.clickable(indication = null, interactionSource = null, onClick = toggle) else Modifier),
+                    .then(commentBodyTap(tapToCollapse, buttonsOnTap, revealOnLongPress, toggle, reveal)),
             ) {
                 ScaledText(TextKind.COMMENT) { BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3) }
             }
             // ↑ score ↓ · Reply · Collapse · ⋯ — small, 32dp targets. Deep in a thread the row
             // is narrow: the words go, the icons stay, so ⋯ (Edit, Delete…) isn't pushed off
             // the edge (#215: a reply you'd just posted, often the deepest, had none).
+            // Shown and hidden with a slide and fade, not a jump (#244).
+            if (buttonsOnTap) AnimatedVisibility(showButtons, enter = commentButtonsIn, exit = commentButtonsOut) { CalmCommentButtons(comment, isOwn, actions, toggle) }
+            else CalmCommentButtons(comment, isOwn, actions, toggle)
+        }
+    }
+}
+
+/** Calm's ↑ score ↓ · Reply · Collapse · ⋯ under a comment. */
+@Composable
+private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: ThreadActions, toggle: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val votes = LocalVoteColors.current
+    val up = comment.likes == true
+    val down = comment.likes == false
+    var menu by remember { mutableStateOf(false) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
             val compact = maxWidth < 300.dp
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2216,8 +2367,15 @@ private fun CalmCommentRow(
                 }
             }
             }
-        }
-    }
+}
+
+/** What a tap on a comment's text does: collapse, show its buttons (#239) or nothing. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun commentBodyTap(tapToCollapse: Boolean, buttonsOnTap: Boolean, revealOnLongPress: Boolean, toggle: () -> Unit, reveal: () -> Unit): Modifier = when {
+    revealOnLongPress -> Modifier.combinedClickable(indication = null, interactionSource = null, onClick = toggle, onLongClick = reveal)
+    tapToCollapse -> Modifier.clickable(indication = null, interactionSource = null, onClick = toggle)
+    buttonsOnTap -> Modifier.clickable(indication = null, interactionSource = null, onClick = reveal)
+    else -> Modifier
 }
 
 /** Calm thread's collapse / expand control: a labelled tonal pill, easy to spot and hit. */
@@ -2426,6 +2584,37 @@ internal fun TranslateButton(targets: List<String>, shownIn: String?, busy: Bool
                 )
             }
             if (shownIn != null) DropdownMenuItem(text = { Text("Show original") }, onClick = { menu = false; onPick(null) })
+        }
+    }
+}
+
+/** Comment buttons only on tap (#239): how they come and go (#244). */
+private val commentButtonsIn = fadeIn() + expandVertically(expandFrom = Alignment.Top)
+private val commentButtonsOut = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top)
+
+/**
+ * Settings › Appearance's sample thread: the real comment rows, in the style threads use
+ * (Calm containers or the cards style), drawn with an inert [ThreadActions] — no view
+ * model, so nothing loads and nothing a row would do can run (the preview takes no
+ * touches either). [comments] in thread order, with their depths.
+ */
+@Composable
+internal fun SampleCommentThread(comments: List<Comment>, opAuthor: String, settings: Settings) {
+    val nav = LocalNavigator.current
+    val scope = rememberCoroutineScope()
+    val actions = remember(nav, scope) { ThreadActions(null, nav, scope) }
+    Column(Modifier.padding(top = 6.dp)) {
+        comments.forEachIndexed { i, c ->
+            if (settings.calmComments) {
+                val first = i == 0 || c.depth == 0
+                val last = i == comments.lastIndex || comments[i + 1].depth == 0
+                val rails = CalmRails(c.depth, prev = if (i == 0) 0 else comments[i - 1].depth, next = if (i == comments.lastIndex) 0 else comments[i + 1].depth)
+                CalmThreadRow(first, last, highlighted = false) {
+                    CalmCommentRow(c, rails, isNew = false, isOwn = false, opAuthor = opAuthor, collapsed = false, settings = settings, actions = actions)
+                }
+            } else {
+                CommentTile(c, highlighted = false, isNew = false, isOwn = false, opAuthor = opAuthor, collapsed = false, settings = settings, actions = actions)
+            }
         }
     }
 }

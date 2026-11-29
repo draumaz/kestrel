@@ -44,6 +44,9 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.outlined.StarBorder
 import xyz.draumaz.kestrel.settings.SideBarItem
 import androidx.compose.material3.MotionScheme
+import xyz.draumaz.kestrel.feature.about.UpdateNoticeText
+import xyz.draumaz.kestrel.feature.about.getUpdate
+import xyz.draumaz.kestrel.feature.about.updateButtonLabel
 import xyz.draumaz.kestrel.feature.about.maybeShowWhatsNew
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.derivedStateOf
@@ -52,6 +55,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import xyz.draumaz.kestrel.feature.settings.confirmDialog
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -59,8 +66,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateContentSize
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -388,23 +393,16 @@ fun HomeScreen() {
             when (i) {
                 // Its feed runs under the status bar; it pads its own top bar.
                 0 -> FrontpageTab(selected = index == 0)
-                1 -> ExploreTab() // runs under the status bar, with its own fade (#127)
-                2 -> Box(Modifier.statusBarsPadding()) { InboxScreen(reselect = inboxReselect, selected = index == 2) }
+                1 -> ExploreTab(selected = index == 1) // runs under the status bar, with its own fade (#127)
+                2 -> InboxScreen(reselect = inboxReselect, selected = index == 2) // under the status bar, with its own fade (#246)
                 // Only while it's a tab (it was built for everyone).
                 4 -> if (4 in order) xyz.draumaz.kestrel.feature.digest.DigestScreen(tab = true, selected = index == 4, reselect = digestReselect)
-                else -> Box(Modifier.statusBarsPadding()) { ProfileTab() }
+                // Under the status bar with its banner header (#293); it pads itself otherwise.
+                else -> ProfileTab(selected = index == 3)
             }
         }
-        // Content fades out just below the status bar, rather than being cut off (#74).
-        // (Posts and Explore have their own, softer one.)
-        val fade = MaterialTheme.colorScheme.surface
-        if (index == 2 || index == 3) Box(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(8.dp)
-                .background(Brush.verticalGradient(listOf(fade, fade.copy(alpha = 0f)))),
-        )
+        // No fade under the status bar here for Inbox and Profile (#74's): Inbox has its own
+        // (#246), and Profile's bar sits at the very top, so it only shaded the search bar (#248).
         if (bottomBar) {
         // A fade from the page colour behind the nav, so the pill never sits
         // directly on a post of the same tone; it hides with the nav.
@@ -502,7 +500,22 @@ private fun SideBarDrawer(
             },
         ) {
             MaterialTheme(motionScheme = motion) {
-                CompositionLocalProvider(LocalSideBar provides if (enabled) ({ scope.launch { drawer.open() } }) else null, content = content)
+                // How far open it is: its offset, from where it rests closed (off the screen's edge) to 0.
+                val closedAt = remember { floatArrayOf(0f) }
+                val progress = remember(drawer) {
+                    {
+                        val x = drawer.currentOffset
+                        if (x.isNaN()) 0f else {
+                            if (x < closedAt[0]) closedAt[0] = x
+                            if (closedAt[0] == 0f) 0f else (1f - x / closedAt[0]).coerceIn(0f, 1f)
+                        }
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalSideBar provides if (enabled) ({ scope.launch { drawer.open() } }) else null,
+                    LocalSideBarProgress provides progress,
+                    content = content,
+                )
             }
         }
     }
@@ -557,6 +570,7 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
     val list = (subs as? Async.Data)?.value ?: emptyList()
     val favorites = remember(list) { list.filter { it.userHasFavorited } }
     val recent = remember(visited) { visited.map { it.asSubreddit() } }
+    val scope = rememberCoroutineScope()
     ModalDrawerSheet(Modifier.width(300.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             if (username == null) {
@@ -626,7 +640,19 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
                 when (item) {
                     // Its switch in Data & storage hides it on Explore too.
                     SideBarItem.RECENTLY_VISITED -> if (settings.showRecentlyVisited) {
-                        SideBarSubs("Recently visited", recent, current, onPick, empty = "Subreddits you open will show here".takeIf { settings.trackHistory }, visits = visited.map { it.visits })
+                        SideBarSubs(
+                            "Recently visited", recent, current, onPick,
+                            empty = "Subreddits you open will show here".takeIf { settings.trackHistory }, visits = visited.map { it.visits },
+                            // As on Explore (#280): long-press to take one off the list.
+                            onLongClick = { sub ->
+                                scope.launch {
+                                    val name = subredditName(sub.namePrefixed)
+                                    if (confirmDialog("Remove $name?", "It leaves Recently visited. Opening it again adds it back.", "Remove")) {
+                                        app.recentSubreddits.remove(sub.name)
+                                    }
+                                }
+                            },
+                        )
                         afterList = recent.isNotEmpty() || settings.trackHistory
                     }
                     SideBarItem.FAVORITES -> {
@@ -661,7 +687,10 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
 
 /** A titled list of subreddits in the side bar (#63); when it has none, [empty], or nothing. */
 @Composable
-private fun SideBarSubs(title: String, subs: List<Subreddit>, current: Route?, onPick: (() -> Unit) -> Unit, empty: String? = null, visits: List<Int>? = null) {
+private fun SideBarSubs(
+    title: String, subs: List<Subreddit>, current: Route?, onPick: (() -> Unit) -> Unit,
+    empty: String? = null, visits: List<Int>? = null, onLongClick: ((Subreddit) -> Unit)? = null,
+) {
     if (subs.isEmpty() && empty == null) return
     val nav = LocalNavigator.current
     val cs = MaterialTheme.colorScheme
@@ -679,6 +708,28 @@ private fun SideBarSubs(title: String, subs: List<Subreddit>, current: Route?, o
             badge = visits?.getOrNull(i)?.let { { Text("$it", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) } },
             selected = route == current,
             onClick = { onPick { if (route != current) nav.openFromSideBar(route) } },
+            // A drawer item has no long-press: caught before the item's own click sees the
+            // touch, and the rest of that touch is swallowed so it doesn't also open.
+            modifier = if (onLongClick == null) Modifier else Modifier.pointerInput(sub.name) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // null: still held, unmoved, when the long-press time ran out.
+                    val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        var over = false
+                        while (!over) {
+                            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                            over = c == null || !c.pressed || c.isConsumed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop
+                        }
+                    }
+                    if (ended == null) {
+                        onLongClick(sub)
+                        do {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            e.changes.forEach { it.consume() }
+                        } while (e.changes.any { it.pressed })
+                    }
+                }
+            },
         )
     }
 }
@@ -850,24 +901,24 @@ private fun NavButton(
 
 private suspend fun maybeCheckUpdates(context: android.content.Context) {
     if (!app.settings.value.checkUpdates) return
+    // Once a week at most (#303): counted from the last launch check.
+    val now = System.currentTimeMillis()
+    if (app.settings.value.updateCheckWeekly && now - (app.prefs.getLong(LAST_UPDATE_CHECK) ?: 0) < 7 * 24 * 3_600_000L) return
+    app.prefs.setLong(LAST_UPDATE_CHECK, now)
     val info = UpdateChecker.check() ?: return
     val download = Overlays.show<Boolean> { done ->
         AlertDialog(
             onDismissRequest = { done(null) },
             title = { Text("Update available — v${info.version}") },
-            text = { Text("A newer version of Kestrel is available on GitHub.") },
+            text = { UpdateNoticeText("A newer version of Kestrel is available on GitHub.", info.notes) },
             dismissButton = { TextButton(onClick = { done(false) }) { Text("Later") } },
-            confirmButton = { Button(onClick = { done(true) }) { Text("Download") } },
+            confirmButton = { Button(onClick = { done(true) }) { Text(updateButtonLabel()) } },
         )
     }
-    if (download == true) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl ?: info.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
+    if (download == true) getUpdate(context, info)
 }
+
+private const val LAST_UPDATE_CHECK = "lastUpdateCheck"
 
 /**
  * One-time, opt-in suggestion to enable inbox notifications (shown on an

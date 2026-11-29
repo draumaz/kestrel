@@ -31,6 +31,7 @@ class SettingsStore(private val p: Prefs) {
             inAppBrowser = b("inAppBrowser", d.inAppBrowser),
             tapToCollapse = b("tapToCollapse", d.tapToCollapse),
             collapseRepliesOnly = b("collapseRepliesOnly", d.collapseRepliesOnly),
+            commentButtonsOnTap = b("commentButtonsOnTap", d.commentButtonsOnTap),
             voteEdge = b("voteEdge", d.voteEdge),
             voteGlow = b("voteGlow", d.voteGlow),
             commentAvatars = b("commentAvatars", d.commentAvatars),
@@ -47,6 +48,7 @@ class SettingsStore(private val p: Prefs) {
             dimReadTextOnly = b("dimReadTextOnly", d.dimReadTextOnly),
             dimRead = b("dimRead", d.dimRead),
             subredditIcons = b("subredditIcons", d.subredditIcons),
+            postAvatars = b("postAvatars", d.postAvatars),
             subredditPrefix = b("subredditPrefix", d.subredditPrefix),
             sideBarUserPrefix = b("sideBarUserPrefix", d.sideBarUserPrefix),
             markReadOnScroll = b("markReadOnScroll", d.markReadOnScroll),
@@ -73,9 +75,13 @@ class SettingsStore(private val p: Prefs) {
             floatingChipsSolid = b("floatingChipsSolid", d.floatingChipsSolid),
             fullBarNewPost = b("fullBarNewPost", d.fullBarNewPost),
             trackHistory = b("trackHistory", d.trackHistory),
+            saveSearchHistory = b("saveSearchHistory", d.saveSearchHistory),
             showRecentlyVisited = b("showRecentlyVisited", d.showRecentlyVisited),
+            newPostsPill = b("newPostsPill", d.newPostsPill),
             offlineCache = b("offlineCache", d.offlineCache),
             checkUpdates = b("checkUpdates", d.checkUpdates),
+            updateCheckWeekly = b("updateCheckWeekly", d.updateCheckWeekly),
+            installUpdatesInApp = b("installUpdatesInApp", d.installUpdatesInApp),
             analytics = b("analytics", d.analytics),
             forYouFeed = b("forYouFeed", d.forYouFeed),
             postsTabAll = b("postsTabAll", d.postsTabAll),
@@ -106,12 +112,15 @@ class SettingsStore(private val p: Prefs) {
             imageCacheMb = p.getInt("imageCacheMb") ?: d.imageCacheMb,
             videoCacheMb = p.getInt("videoCacheMb") ?: d.videoCacheMb,
             feedKeepMinutes = p.getInt("feedKeepMinutes") ?: d.feedKeepMinutes,
+            refreshFeedOnOpen = b("refreshFeedOnOpen", d.refreshFeedOnOpen),
+            favoritesOnHome = b("favoritesOnHome", d.favoritesOnHome),
             hiddenPostDays = p.getInt("hiddenPostDays") ?: d.hiddenPostDays,
             textScale = p.getDouble("textScale") ?: d.textScale,
             titleTextScale = (p.getDouble("titleTextScale") ?: d.titleTextScale).coerceIn(0.8, 1.6),
             postTextScale = (p.getDouble("postTextScale") ?: d.postTextScale).coerceIn(0.8, 1.6),
             commentTextScale = (p.getDouble("commentTextScale") ?: d.commentTextScale).coerceIn(0.8, 1.6),
             autoplayMedia = b("autoplayMedia", d.autoplayMedia),
+            autoplayWifiOnly = b("autoplayWifiOnly", d.autoplayWifiOnly),
             autoplaySound = b("autoplaySound", d.autoplaySound),
             viewerMuted = b("viewerMuted", d.viewerMuted),
             loopVideos = b("loopVideos", d.loopVideos),
@@ -123,15 +132,21 @@ class SettingsStore(private val p: Prefs) {
             // Old installs may have stored the removed "compact" (1) or the old
             // expandable index (2); clamping maps both safely.
             homeFab = idx(HomeFab.entries.toTypedArray(), "homeFab", d.homeFab),
+            // -1 (or never set): the same as Home's.
+            subredditFab = p.getInt("subredditFab")?.let { HomeFab.entries.getOrNull(it) },
+            fabHideOnScroll = b("fabHideOnScroll", d.fabHideOnScroll),
             threadFab = idx(ThreadFab.entries.toTypedArray(), "threadFab", d.threadFab),
             threadFabPosition = idx(ThreadFabPosition.entries.toTypedArray(), "threadFabPosition", d.threadFabPosition),
             threadJumpOp = b("threadJumpOp", d.threadJumpOp),
             threadJumpMine = b("threadJumpMine", d.threadJumpMine),
             threadJumpNext = b("threadJumpNext", d.threadJumpNext),
             threadButtonsHideOnScroll = b("threadButtonsHideOnScroll", d.threadButtonsHideOnScroll),
+            resumeThreads = b("resumeThreads", d.resumeThreads),
             topBarMode = p.getInt("topBarMode")?.let {
                 TopBarMode.entries[it.coerceIn(0, TopBarMode.entries.size - 1)]
             } ?: d.topBarMode,
+            headerHeight = idx(HeaderHeight.entries.toTypedArray(), "headerHeight", d.headerHeight),
+            cornerRoundness = idx(CornerRoundness.entries.toTypedArray(), "cornerRoundness", d.cornerRoundness),
             topBarMenuExpandable = TopBarMenuItem.parse(p.getStringList(TopBarMenuItem.prefsKey(TopBarMode.EXPANDABLE)), TopBarMode.EXPANDABLE),
             topBarMenuFull = TopBarMenuItem.parse(p.getStringList(TopBarMenuItem.prefsKey(TopBarMode.FULL)), TopBarMode.FULL),
             navLabels = b("navLabels", d.navLabels),
@@ -189,9 +204,13 @@ class SettingsStore(private val p: Prefs) {
     fun setFloatingChipsSolid(v: Boolean) { p.setBool("floatingChipsSolid", v); set { it.copy(floatingChipsSolid = v) } }
     fun setFullBarNewPost(v: Boolean) { p.setBool("fullBarNewPost", v); set { it.copy(fullBarNewPost = v) } }
     fun setTrackHistory(v: Boolean) { p.setBool("trackHistory", v); set { it.copy(trackHistory = v) } }
+    fun setSaveSearchHistory(v: Boolean) { p.setBool("saveSearchHistory", v); set { it.copy(saveSearchHistory = v) } }
+    fun setNewPostsPill(v: Boolean) { p.setBool("newPostsPill", v); set { it.copy(newPostsPill = v) } }
     fun setShowRecentlyVisited(v: Boolean) { p.setBool("showRecentlyVisited", v); set { it.copy(showRecentlyVisited = v) } }
     fun setOfflineCache(v: Boolean) { p.setBool("offlineCache", v); set { it.copy(offlineCache = v) } }
     fun setCheckUpdates(v: Boolean) { p.setBool("checkUpdates", v); set { it.copy(checkUpdates = v) } }
+    fun setUpdateCheckWeekly(v: Boolean) { p.setBool("updateCheckWeekly", v); set { it.copy(updateCheckWeekly = v) } }
+    fun setInstallUpdatesInApp(v: Boolean) { p.setBool("installUpdatesInApp", v); set { it.copy(installUpdatesInApp = v) } }
     fun setAnalytics(v: Boolean) { p.setBool("analytics", v); set { it.copy(analytics = v) } }
     fun setPostsTabAll(v: Boolean) { p.setBool("postsTabAll", v); set { it.copy(postsTabAll = v) } }
 
@@ -253,6 +272,7 @@ class SettingsStore(private val p: Prefs) {
         set { it.copy(dimRead = v != ReadDim.OFF, dimReadTextOnly = if (v == ReadDim.OFF) it.dimReadTextOnly else v == ReadDim.TEXT) }
     }
     fun setSubredditIcons(v: Boolean) { p.setBool("subredditIcons", v); set { it.copy(subredditIcons = v) } }
+    fun setPostAvatars(v: Boolean) { p.setBool("postAvatars", v); set { it.copy(postAvatars = v) } }
     fun setSubredditPrefix(v: Boolean) { p.setBool("subredditPrefix", v); set { it.copy(subredditPrefix = v) } }
     fun setSideBarUserPrefix(v: Boolean) { p.setBool("sideBarUserPrefix", v); set { it.copy(sideBarUserPrefix = v) } }
     fun setMarkReadOnScroll(v: Boolean) { p.setBool("markReadOnScroll", v); set { it.copy(markReadOnScroll = v) } }
@@ -271,6 +291,7 @@ class SettingsStore(private val p: Prefs) {
     }
 
     fun setTapToCollapse(v: Boolean) { p.setBool("tapToCollapse", v); set { it.copy(tapToCollapse = v) } }
+    fun setCommentButtonsOnTap(v: Boolean) { p.setBool("commentButtonsOnTap", v); set { it.copy(commentButtonsOnTap = v) } }
     fun setCollapseRepliesOnly(v: Boolean) { p.setBool("collapseRepliesOnly", v); set { it.copy(collapseRepliesOnly = v) } }
     fun setVoteEdge(v: Boolean) { p.setBool("voteEdge", v); set { it.copy(voteEdge = v) } }
     fun setVoteGlow(v: Boolean) { p.setBool("voteGlow", v); set { it.copy(voteGlow = v) } }
@@ -292,6 +313,8 @@ class SettingsStore(private val p: Prefs) {
     fun setImageCacheMb(v: Int) { p.setInt("imageCacheMb", v); set { it.copy(imageCacheMb = v) } }
     fun setVideoCacheMb(v: Int) { p.setInt("videoCacheMb", v); set { it.copy(videoCacheMb = v) } }
     fun setFeedKeepMinutes(v: Int) { p.setInt("feedKeepMinutes", v); set { it.copy(feedKeepMinutes = v) } }
+    fun setRefreshFeedOnOpen(v: Boolean) { p.setBool("refreshFeedOnOpen", v); set { it.copy(refreshFeedOnOpen = v) } }
+    fun setFavoritesOnHome(v: Boolean) { p.setBool("favoritesOnHome", v); set { it.copy(favoritesOnHome = v) } }
     fun setHiddenPostDays(v: Int) { p.setInt("hiddenPostDays", v); set { it.copy(hiddenPostDays = v) } }
     fun setTextScale(v: Double) { p.setDouble("textScale", v); set { it.copy(textScale = v) } }
     fun setTitleTextScale(v: Double) { p.setDouble("titleTextScale", v); set { it.copy(titleTextScale = v) } }
@@ -304,6 +327,15 @@ class SettingsStore(private val p: Prefs) {
         set { it.copy(textScale = 1.0, titleTextScale = 1.0, postTextScale = 1.0, commentTextScale = 1.0) }
     }
     fun setAutoplayMedia(v: Boolean) { p.setBool("autoplayMedia", v); set { it.copy(autoplayMedia = v) } }
+
+    /** Off keeps the Wi-Fi choice, so the quick on/off switch turns back on to it. */
+    fun setAutoplayMode(m: AutoplayMode) {
+        setAutoplayMedia(m != AutoplayMode.OFF)
+        if (m != AutoplayMode.OFF) {
+            p.setBool("autoplayWifiOnly", m == AutoplayMode.WIFI)
+            set { it.copy(autoplayWifiOnly = m == AutoplayMode.WIFI) }
+        }
+    }
     fun setAutoplaySound(v: Boolean) { p.setBool("autoplaySound", v); set { it.copy(autoplaySound = v) } }
     fun setViewerMuted(v: Boolean) { p.setBool("viewerMuted", v); set { it.copy(viewerMuted = v) } }
     fun setLoopVideos(v: Boolean) { p.setBool("loopVideos", v); set { it.copy(loopVideos = v) } }
@@ -313,12 +345,17 @@ class SettingsStore(private val p: Prefs) {
     fun setInboxCheckMinutes(v: Int) { p.setInt("inboxCheckMinutes", v); set { it.copy(inboxCheckMinutes = v) } }
     fun setRedditAppNotifications(v: Boolean) { p.setBool("redditAppNotifications", v); set { it.copy(redditAppNotifications = v) } }
     fun setHomeFab(v: HomeFab) { p.setInt("homeFab", v.ordinal); set { it.copy(homeFab = v) } }
+    fun setSubredditFab(v: HomeFab?) { p.setInt("subredditFab", v?.ordinal ?: -1); set { it.copy(subredditFab = v) } }
+    fun setFabHideOnScroll(v: Boolean) { p.setBool("fabHideOnScroll", v); set { it.copy(fabHideOnScroll = v) } }
     fun setThreadFab(v: ThreadFab) { p.setInt("threadFab", v.ordinal); set { it.copy(threadFab = v) } }
     fun setThreadFabPosition(v: ThreadFabPosition) { p.setInt("threadFabPosition", v.ordinal); set { it.copy(threadFabPosition = v) } }
     fun setThreadJumpOp(v: Boolean) { p.setBool("threadJumpOp", v); set { it.copy(threadJumpOp = v) } }
     fun setThreadJumpMine(v: Boolean) { p.setBool("threadJumpMine", v); set { it.copy(threadJumpMine = v) } }
     fun setThreadJumpNext(v: Boolean) { p.setBool("threadJumpNext", v); set { it.copy(threadJumpNext = v) } }
     fun setThreadButtonsHideOnScroll(v: Boolean) { p.setBool("threadButtonsHideOnScroll", v); set { it.copy(threadButtonsHideOnScroll = v) } }
+    fun setResumeThreads(v: Boolean) { p.setBool("resumeThreads", v); set { it.copy(resumeThreads = v) } }
+    fun setHeaderHeight(v: HeaderHeight) { p.setInt("headerHeight", v.ordinal); set { it.copy(headerHeight = v) } }
+    fun setCornerRoundness(v: CornerRoundness) { p.setInt("cornerRoundness", v.ordinal); set { it.copy(cornerRoundness = v) } }
     fun setTopBarMode(v: TopBarMode) { p.setInt("topBarMode", v.ordinal); set { it.copy(topBarMode = v) } }
     /** [entries] null: back to the default panel (and whatever buttons later versions add to it). */
     fun setTopBarMenu(mode: TopBarMode, entries: List<TopBarMenuEntry>?) {

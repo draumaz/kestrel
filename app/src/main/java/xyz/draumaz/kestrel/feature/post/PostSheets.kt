@@ -491,7 +491,7 @@ private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, done: () -> U
                     act(Icons.Rounded.DoNotDisturbOn, "Hide r/${post.subreddit} for 7 days", "From your front page: Home, For You, Best / Hot / New") {
                         hideSubFromHome(post)
                     }
-                    act(Icons.Outlined.FilterAlt, "Filter out r/${post.subreddit}", "From every feed, for good (Settings → Content filters)") {
+                    act(Icons.Outlined.FilterAlt, "Filter out r/${post.subreddit}", "From every feed, for good (Settings → Read & hidden → Content filters)") {
                         filterOutSub(post)
                     }
                 }
@@ -508,8 +508,8 @@ private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, done: () -> U
                 }
             }
             MenuGroup {
-                // The Calm card has no read toggle of its own: it lives here.
-                if (app.settings.value.postDisplay.isCalm) {
+                // Calm and Compact cards have no read toggle of their own: it lives here.
+                if (!app.settings.value.postDisplay.readToggleOnCard) {
                     act(
                         if (seen) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircleOutline,
                         if (seen) "Mark as unread" else "Mark as read",
@@ -710,6 +710,7 @@ private suspend fun showCrosspostDialog(post: Post) {
                         label = { Text("Title") },
                         minLines = 1,
                         maxLines = 2,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         shape = BloomFieldShape,
                         colors = bloomFieldColors(),
                         modifier = Modifier.fillMaxWidth(),

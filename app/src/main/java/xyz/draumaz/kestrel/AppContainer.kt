@@ -9,6 +9,7 @@ import xyz.draumaz.kestrel.auth.SessionState
 import xyz.draumaz.kestrel.core.net.RateLimit
 import xyz.draumaz.kestrel.core.net.RedditClient
 import xyz.draumaz.kestrel.core.net.ResponseCache
+import xyz.draumaz.kestrel.core.LauncherShortcuts
 import xyz.draumaz.kestrel.core.storage.Prefs
 import xyz.draumaz.kestrel.core.storage.SecureStore
 import xyz.draumaz.kestrel.data.RedditRepository
@@ -50,7 +51,7 @@ class AppContainer(val context: Context) {
      */
     @Volatile var restoredProcess = false
 
-    val prefs = Prefs(context)
+    val prefs = Prefs(context).also { xyz.draumaz.kestrel.model.SubredditIcons.attach(it) }
     val secureStore = SecureStore(context)
     val settings = SettingsStore(prefs)
     val authRepository = AuthRepository(secureStore)
@@ -129,6 +130,8 @@ class AppContainer(val context: Context) {
         scope.launch { settings.state.map { it.hiddenPostDays }.distinctUntilChanged().drop(1).collect { hiddenPosts.refresh() } }
         // Recently visited takes a new order at once.
         scope.launch { settings.state.map { it.recentSubsByVisits }.distinctUntilChanged().drop(1).collect { recentSubreddits.refresh() } }
+        // The launcher's long-press menu: Home and the subreddits you open most (#317).
+        LauncherShortcuts.start(context, scope, recentSubreddits.mostVisited)
                 // On any account change (switch, or logout then login as someone else):
         // re-read auth config and reload everything that belongs to an account.
         scope.launch {

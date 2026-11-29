@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import xyz.draumaz.kestrel.feature.media.SpeedButton
 import androidx.compose.material.icons.rounded.Replay
 import android.content.Context
 import android.view.TextureView
@@ -107,6 +108,7 @@ import xyz.draumaz.kestrel.feature.media.buildPlayer
 import xyz.draumaz.kestrel.feature.media.isExternalVideo
 import xyz.draumaz.kestrel.feature.media.mediaItemFor
 import xyz.draumaz.kestrel.feature.media.postVideoUrl
+import xyz.draumaz.kestrel.feature.media.autoplayNow
 import xyz.draumaz.kestrel.model.Post
 import xyz.draumaz.kestrel.model.PostType
 import xyz.draumaz.kestrel.nav.AppNavigator
@@ -200,6 +202,9 @@ private class BrowserVideo(context: Context, muted: Boolean) {
     var playing by mutableStateOf(false)
     var muted by mutableStateOf(muted)
         private set
+    /** Playback speed (#260): each clip starts at 1×. */
+    var speed by mutableFloatStateOf(1f)
+        private set
 
     init {
         player.addListener(object : Player.Listener {
@@ -233,6 +238,11 @@ private class BrowserVideo(context: Context, muted: Boolean) {
         player.play()
     }
 
+    fun changeSpeed(s: Float) {
+        speed = s
+        player.setPlaybackSpeed(s)
+    }
+
     fun toggleMute() {
         muted = !muted
         player.volume = if (muted) 0f else 1f
@@ -254,6 +264,7 @@ private class BrowserVideo(context: Context, muted: Boolean) {
         failed = false
         ended = false
         aspect = 0f
+        changeSpeed(1f)
         // Settings › Loop videos (#156); a GIF always loops.
         player.repeatMode = if (p.type == PostType.GIF || app.settings.value.loopVideos) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         // Carry on from where the feed card was (its chunks are cached).
@@ -419,10 +430,10 @@ internal fun FeedMediaBrowser(route: MediaViewer.Feed) {
                 val onZoom = { z: Boolean -> if (i == pager.currentPage) zoomed = z }
                 val active = i == pager.settledPage
                 Box(Modifier.fillMaxSize().semantics { contentDescription = p.title }) {
-                    NsfwBlur(blurOf(p, settings), Modifier.fillMaxSize(), blurredImageUrl = p.blurredPreviewUrl, label = blurLabel(p, settings)) {
+                    NsfwBlur(blurOf(p, settings), Modifier.fillMaxSize(), blurredImageUrl = p.blurredPreviewUrl, revealKey = p.id, label = blurLabel(p, settings)) {
                         when {
                             p.type == PostType.GALLERY -> GalleryPage(p, decodeSize, onTap, onZoom)
-                            isVideoPost(p) -> VideoPage(p, active, video, decodeWidth, settings.autoplayMedia, onTap)
+                            isVideoPost(p) -> VideoPage(p, active, video, decodeWidth, autoplayNow(settings), onTap)
                             else -> ZoomableImage(p.previewUrl ?: p.url, onTap, onZoom, decodeSize = decodeSize)
                         }
                     }
@@ -615,6 +626,7 @@ private fun PostOverlay(p: Post, video: BrowserVideo?, modifier: Modifier) {
             }
             Spacer(Modifier.weight(1f))
             if (video != null) {
+                SpeedButton(video.speed, onPick = video::changeSpeed)
                 IconButton(onClick = video::toggleMute, shapes = IconButtonDefaults.shapes(), colors = iconColors) {
                     Icon(
                         if (video.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,

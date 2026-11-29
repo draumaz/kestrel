@@ -11,6 +11,8 @@ import androidx.compose.material.icons.outlined.Settings as SettingsIcon // not 
 import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.ViewDay
+import androidx.compose.material.icons.rounded.TableRows
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -28,7 +30,7 @@ import xyz.draumaz.kestrel.data.TopTime
 
 /** The app's typeface (Settings → App font). Persisted by [key] (`appFont`). */
 enum class AppFont(val key: String, val label: String, val description: String) {
-    ROBOTO("roboto", "Roboto", "Android's default"),
+    ROBOTO("roboto", "Default", "Your phone's own font"), // was "Roboto" (#245); the key stays
     GOOGLE_SANS("googlesans", "Google Sans", "The typeface of Google's own apps"),
     GOOGLE_SANS_FLEX("googlesansflex", "Google Sans Flex", "Material 3 Expressive's: rounded titles, plain text to read"),
     JAKARTA("jakarta", "Plus Jakarta Sans", "Rounder, with Unbounded for headlines");
@@ -39,6 +41,23 @@ enum class AppFont(val key: String, val label: String, val description: String) 
 }
 
 /** Order matters: persisted by index (`themeMode`), same as Flutter's ThemeMode. */
+/** Feed autoplay: off, only on an unmetered network (Wi-Fi), or always. */
+enum class AutoplayMode(val label: String) { OFF("Off"), WIFI("On Wi-Fi only"), ALWAYS("Always") }
+
+/**
+ * The mode from its two prefs: the old switch (`autoplayMedia`) and, added
+ * later, `autoplayWifiOnly`, so a stored on is Always and off is Off.
+ */
+fun autoplayMode(media: Boolean, wifiOnly: Boolean) = when {
+    !media -> AutoplayMode.OFF
+    wifiOnly -> AutoplayMode.WIFI
+    else -> AutoplayMode.ALWAYS
+}
+
+/** Whether feed videos play now: on, and on Wi-Fi when that's asked for. */
+fun autoplayAllowed(mode: AutoplayMode, unmetered: Boolean) =
+    mode == AutoplayMode.ALWAYS || (mode == AutoplayMode.WIFI && unmetered)
+
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 /** Material's palette styles: how a colour becomes the app's colours (#114). Persisted by index (`paletteStyle`). */
@@ -56,6 +75,24 @@ enum class PaletteStyle(val label: String) {
 enum class TopBarMode(val label: String, val description: String) {
     FULL("Full top bar", "Search, new post and profile across the top (current)"),
     EXPANDABLE("Expandable", "A big title that shrinks into the bar as you scroll, with search and ⋯ beside it"),
+}
+
+/** How tall the Expandable top bar's header opens (#240). Persisted by index (never reorder). */
+enum class HeaderHeight(val label: String, val description: String) {
+    FOLDED("Folded", "Always the small bar, the title in it"),
+    MEDIUM("Medium", "The big title under the bar's buttons"),
+    TALL("Tall", "More room above the big title, as in 2.0.96"),
+}
+
+/**
+ * How round feed posts' cards and media are (#283): [factor] scales each corner's radius.
+ * Persisted by index (never reorder).
+ */
+enum class CornerRoundness(val label: String, val description: String, val factor: Float) {
+    ROUND("Round", "Soft, round corners, as designed", 1f),
+    MEDIUM("Medium", "Less round", 0.6f),
+    SMALL("Small", "Slightly rounded: photos keep more of their corners", 0.3f),
+    SQUARE("Square", "No rounding", 0f),
 }
 
 /**
@@ -145,10 +182,19 @@ enum class PostDisplay(val label: String, val icon: ImageVector) {
     MINI("Mini cards", Icons.AutoMirrored.Rounded.ViewList),
     CALM("Calm", Icons.Rounded.Spa),
     CALM_CARDS("Calm cards", Icons.Outlined.Spa),
+    // #284, after Sync for Reddit: appended, as the setting is stored by index.
+    COMPACT("Compact", Icons.Rounded.TableRows),
+    COMPACT_CARDS("Compact cards", Icons.Outlined.ViewDay),
     ;
 
     /** Both Calm layouts share the Calm post view and the ⋮-sheet read toggle. */
     val isCalm: Boolean get() = this == CALM || this == CALM_CARDS
+
+    /** The card has its own read toggle; the others offer it in the ⋮ sheet. */
+    val readToggleOnCard: Boolean get() = this == LARGE || this == CARD || this == MINI
+
+    /** Shows the poster's picture, so it asks for posters' pictures (as Settings › Poster's picture). */
+    val showsPosters: Boolean get() = this == COMPACT_CARDS
 }
 
 /** What a swipe on a post or comment does. Persisted by [key] (Flutter's enum name). */
@@ -192,6 +238,7 @@ data class Settings(
     val inAppBrowser: Boolean = false, // open web links in a Custom Tab, not the browser app
     val tapToCollapse: Boolean = false, // tap a comment to collapse it (else long-press)
     val collapseRepliesOnly: Boolean = false, // collapsing keeps the comment's own text, hides its replies
+    val commentButtonsOnTap: Boolean = false, // a comment's buttons show only when it's tapped (#239)
     val voteEdge: Boolean = true, // comments you voted on are marked in the vote's color
     val voteGlow: Boolean = true, // ...with a soft glow (and the thread's post too); false: the edge line (#141)
     val commentAvatars: Boolean = true, // commenters' profile pictures (website sign-in, #133)
@@ -208,7 +255,8 @@ data class Settings(
     val dimReadTextOnly: Boolean = false, // read posts: dim only title / text (images stay bright), else the whole card
     val dimRead: Boolean = true, // read posts dim at all (#106); off: history is still kept, nothing fades
     val subredditIcons: Boolean = true, // cards show the subreddit's icon (else its first letter)
-    val subredditPrefix: Boolean = true, // subreddit names show as "r/name" (else just "name", #97); display only
+    val postAvatars: Boolean = false, // the poster's picture on the subreddit icon (#270): one more request per page
+    val subredditPrefix: Boolean = true, // subreddit and user names show as "r/name" and "u/name" (else just "name", #97, #289); display only
     val sideBarUserPrefix: Boolean = true, // the side bar shows your name as "u/name" (else just "name", #167)
     val markReadOnScroll: Boolean = false, // a post scrolled past counts as read
     // What swiping does: "start" = from the start edge (rightward in LTR).
@@ -230,9 +278,13 @@ data class Settings(
     val floatingChipsSolid: Boolean = true, // the floating chips sit on the top bar's background; off: transparent, as before 2.0.58 (#91)
     val fullBarNewPost: Boolean = true, // Full top bar: a New post button beside your avatar
     val trackHistory: Boolean = true,
+    val saveSearchHistory: Boolean = true, // Search keeps your recent searches; off: none kept or shown (#302)
+    val newPostsPill: Boolean = true, // a stale feed's fresh posts wait behind a "New posts" pill (#292)
     val showRecentlyVisited: Boolean = true, // Explore and the side bar list the subreddits you opened last
     val offlineCache: Boolean = true,
     val checkUpdates: Boolean = true,
+    val updateCheckWeekly: Boolean = false, // the launch check runs at most once a week (#303)
+    val installUpdatesInApp: Boolean = true, // Update downloads the APK and opens Android's installer; off: the browser downloads it
     val analytics: Boolean = true, // anonymous usage stats (Aptabase)
     val forYouFeed: Boolean = false, // frontpage uses the "For You" feed
     val postsTabAll: Boolean = false, // the Posts tab shows r/all instead of the frontpage, which Explore's All button opens then
@@ -265,6 +317,8 @@ data class Settings(
     val imageCacheMb: Int = 512, // image disk cache (Coil); applies on the next start
     val videoCacheMb: Int = 200, // played-video cache (Media3); applies on the next start
     val feedKeepMinutes: Int = 30, // how long the frontpage keeps its posts before returning to it reloads
+    val favoritesOnHome: Boolean = false, // Home: a row of your favorite communities and custom feeds under the chips; one shows here (#311)
+    val refreshFeedOnOpen: Boolean = false, // back in the app after a minute or more, Home / For You load new posts whatever the keep time (#312)
     val hiddenPostDays: Int = 7, // how long Kestrel keeps posts you hid out of every feed (Reddit hides them too)
     val textScale: Double = 1.0, // global text size multiplier (0.8–1.4)
     // #234: on top of textScale, for post titles, post text (feed previews and the post's
@@ -273,6 +327,7 @@ data class Settings(
     val postTextScale: Double = 1.0,
     val commentTextScale: Double = 1.0,
     val autoplayMedia: Boolean = true, // autoplay videos/GIFs in feeds
+    val autoplayWifiOnly: Boolean = false, // ...only on an unmetered network (Wi-Fi); see [autoplayMode]
     val autoplaySound: Boolean = false, // feed videos start unmuted (#23)
     val viewerMuted: Boolean = false, // full-screen videos start muted (#51)
     val loopVideos: Boolean = true, // full-screen and Browse media videos start over at the end; off: they stop, with a replay button (#156). GIFs always loop
@@ -282,13 +337,18 @@ data class Settings(
     val inboxCheckMinutes: Int = 15, // how often (#188): 15 is Android's shortest
     val redditAppNotifications: Boolean = false, // take over the Reddit app's notifications (needs notification access)
     val homeFab: HomeFab = HomeFab.NEW_POST, // floating button on Home and in subreddits (#90)
+    val subredditFab: HomeFab? = null, // subreddits' own floating button; null: the same as Home's (#300)
+    val fabHideOnScroll: Boolean = false, // the feeds' floating button hides as you scroll down, not just folds (#301)
     val threadFab: ThreadFab = ThreadFab.NEW_COMMENT, // floating button in a thread (#90)
     val threadFabPosition: ThreadFabPosition = ThreadFabPosition.RIGHT, // horizontal position of the thread toolbar
     val threadJumpOp: Boolean = true, // show OP comments jump button in thread toolbar
     val threadJumpMine: Boolean = true, // show your comments jump button in thread toolbar
     val threadJumpNext: Boolean = true, // the thread toolbar's next top-level comment button (#121)
     val threadButtonsHideOnScroll: Boolean = false, // the thread's buttons step aside while you scroll (#210)
+    val resumeThreads: Boolean = true, // reopening a thread scrolls back to where you left off (#179); off: from the top (#269)
     val topBarMode: TopBarMode = TopBarMode.EXPANDABLE, // Posts-screen action layout
+    val headerHeight: HeaderHeight = HeaderHeight.MEDIUM, // the Expandable bar's open header (#240)
+    val cornerRoundness: CornerRoundness = CornerRoundness.ROUND, // feed posts' cards and media (#283)
     // The top bar menu panel's buttons and order, per mode (#108).
     val topBarMenuExpandable: List<TopBarMenuEntry> = TopBarMenuItem.parse(null, TopBarMode.EXPANDABLE),
     val topBarMenuFull: List<TopBarMenuEntry> = TopBarMenuItem.parse(null, TopBarMode.FULL),

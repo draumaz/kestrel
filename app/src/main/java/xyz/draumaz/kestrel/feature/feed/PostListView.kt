@@ -120,6 +120,8 @@ import xyz.draumaz.kestrel.ui.ErrorView
 import xyz.draumaz.kestrel.ui.Overlays
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import androidx.compose.foundation.layout.calculateStartPadding
 import xyz.draumaz.kestrel.model.Post
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
@@ -178,6 +180,8 @@ fun PostListView(
     postsTab: Boolean = false,
     /** Bumped to take the posts you've read off the list, with Undo (the Hide read posts floating button, #99). */
     hideReadRequests: Int = 0,
+    /** A second row under the chips, in the list and floating (Home's favorites, #311); given the chips' outline. */
+    feedRow: (@Composable (Float) -> Unit)? = null,
 ) {
     val controller = rememberFeedController(feedKey)
     val ui by controller.ui.collectAsStateWithLifecycle()
@@ -201,7 +205,7 @@ fun PostListView(
     var digestView: DigestView? = null
     val chipsState = rememberLazyListState()
     val floatingChipsState = rememberLazyListState()
-    val chipsIn: @Composable (LazyListState, Float) -> Unit = { state, outline ->
+    val chipsIn: @Composable (LazyListState, Float) -> Unit = { state, outline -> Column {
         FeedChips(
             outline = outline,
             sort = controller.sort,
@@ -218,7 +222,8 @@ fun PostListView(
             digest = showDigest,
             onDigest = if (digestChip) ({ on: Boolean -> app.digest.onPosts.value = on }) else null,
         )
-    }
+        feedRow?.invoke(outline)
+    } }
     // Under a fixed top bar (subreddits, custom feeds, #86) the floating row
     // follows the finger on its own, as Home's does with its bar: out as you
     // scroll down, back in as you scroll up. Home passes its own place for it.
@@ -269,7 +274,14 @@ fun PostListView(
         }
     }
     val past by remember(listState) {
-        derivedStateOf { rowPast?.let { it > 0 } ?: (listState.layoutInfo.totalItemsCount > 0) }
+        derivedStateOf {
+            // At the list's very top its row is in its own place, whatever the bar does. The
+            // Expandable header folds and opens only there, and as it opened the bar grew a
+            // frame before the list moved: the row counted as past, hid, and the floating
+            // one sat under the bar's old height, behind it. No chips for a frame (#251).
+            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) false
+            else rowPast?.let { it > 0 } ?: (listState.layoutInfo.totalItemsCount > 0)
+        }
     }
     // Fades in as it leaves the list's row, so it isn't there the moment they swap.
     val floatingOutline by remember(listState) {
@@ -340,6 +352,8 @@ fun PostListView(
                 if (!isFrontpage) controller.reloadIfOld()
             }
             isFrontpage -> controller.refreshIfExpired()
+            // A favorite shown on Home (#311) follows Home's "Refresh feed on open".
+            postsTab && controller.reloadIfBack() -> Unit
             else -> controller.refreshIfStale()
         }
     }
@@ -465,14 +479,17 @@ fun PostListView(
                 )
             }
         }
-        if (chipsAt != null && isData && past) {
+        // Kept composed while it's not on show (placed off screen): made only once the list's
+        // row went past, it missed a frame each time the two swapped, and as a header folds
+        // slowly they swap back and forth, so the chips blinked (#242, #248).
+        if (chipsAt != null && isData) {
             var height by remember { mutableIntStateOf(0) }
             val barColor = MaterialTheme.colorScheme.surface
             Box(
                 Modifier
                     .fillMaxWidth()
                     .onSizeChanged { height = it.height }
-                    .offset { IntOffset(0, chipsAt(height)) }
+                    .offset { IntOffset(0, if (past) chipsAt(height) else -100_000) }
                     // The top bar's own surface, so posts don't show between the chips;
                     // it fades in with the outline, so the swap with the list's row doesn't show.
                     // Transparent (#91): just the outlined chips over the posts, as before 2.0.58.
@@ -482,7 +499,7 @@ fun PostListView(
                 // On the solid background the chips need no outline to stand out (#132).
             ) { chipsIn(floatingChipsState, if (settings.floatingChipsSolid) 0f else floatingOutline) }
         }
-        val pending = !showDigest && (ui as? FeedUi.Data)?.state?.hasPending == true
+        val pending = !showDigest && settings.newPostsPill && (ui as? FeedUi.Data)?.state?.hasPending == true
         if (pending) {
             NewPostsPill(
                 Modifier.align(Alignment.TopCenter).padding(top = 8.dp + topPadding),
@@ -516,10 +533,22 @@ private fun FeedList(
 ) {
     val homeStatus = if (homeMode) app.forYou.redditHome.status.collectAsStateWithLifecycle().value else null
     val dismissible = feedKey.isEmpty() && deckMode
-    // Home's hidden subreddits apply on the front page, and on the Posts tab when it shows r/all.
-    val frontpage = feedKey.isEmpty() || postsTab
+    // Home's hidden subreddits apply on the front page, and on the Posts tab when it shows r/all
+    // (not to a favorite shown there, #311).
+    val mainFeed = feedKey.isEmpty() || feedKey == app.settings.value.postsTabKey
+    val frontpage = feedKey.isEmpty() || (postsTab && mainFeed)
     val posts = rememberShownPosts(feedKey, state.posts)
     val hidden = state.posts.size - posts.size
+
+    // The first cards after the deck are dealt in once each, and only just after the list
+    // lands: a card shown later (scrolled to, or rebuilt by Home's upgrade with another
+    // content type) is never dealt again. (Calm often shows only one or two cards.)
+    val dealt = remember(dealHome) { HashSet<String>() }
+    if (dealHome) LaunchedEffect(Unit) { delay(1000); onDealt() }
+    // A cached page scrolled by hand: its fresh page waits behind "New posts".
+    LaunchedEffect(listState, controller) {
+        snapshotFlow { listState.isScrollInProgress }.collect { if (it) controller.userScrolled() }
+    }
 
     // Paging is triggered by reaching rows near the end. If the filters hide
     // (almost) everything loaded, there are no rows to reach and the list
@@ -538,7 +567,7 @@ private fun FeedList(
     val prefetched = remember { HashSet<String>() }
     val latestPosts by rememberUpdatedState(posts)
     // Posts only: the one-time Digest offer under the chips.
-    val offer = postsTab && xyz.draumaz.kestrel.feature.digest.rememberDigestOffer()
+    val offer = postsTab && mainFeed && xyz.draumaz.kestrel.feature.digest.rememberDigestOffer()
     val headerCount = (if (header != null) 2 else 1) + (if (offer) 1 else 0) // header + sort bar (+ the offer)
     // Back from Browse media (#103): the post it was on comes to the top.
     val firstPostRow by rememberUpdatedState(headerCount + if (homeStatus is HomeStatus.Saved || homeStatus is HomeStatus.FellBack) 1 else 0)
@@ -592,11 +621,16 @@ private fun FeedList(
         }
     }
 
+    // Compact's flat rows (#284) reach past the list's side inset to the screen's edges,
+    // and sit closer together.
+    val display by remember { app.settings.state.map { it.postDisplay }.distinctUntilChanged() }.collectAsState(app.settings.value.postDisplay)
+    val sideInset = listPadding.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    CompositionLocalProvider(LocalFeedSideInset provides sideInset) {
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
         contentPadding = listPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (display == PostDisplay.COMPACT) 6.dp else 10.dp),
     ) {
         if (header != null) item(key = "header", contentType = "header") { header() }
         item(key = "sortbar", contentType = "sortbar") { chips() }
@@ -609,8 +643,8 @@ private fun FeedList(
             val p = posts[i]
             if (deckMode && i < 3) {
                 // The first cards after the loading deck are dealt in.
-                if (i == 2) LaunchedEffect(Unit) { onDealt() }
-                DealIn(i, animate = dealHome) { CompositionLocalProvider(LocalDismissible provides dismissible, LocalFrontpage provides frontpage) { PostCard(p) } }
+                val deal = remember(p.id) { dealHome && dealt.add(p.id) }
+                DealIn(i, animate = deal) { CompositionLocalProvider(LocalDismissible provides dismissible, LocalFrontpage provides frontpage) { PostCard(p) } }
             } else {
                 CompositionLocalProvider(LocalDismissible provides dismissible, LocalFrontpage provides frontpage) { PostCard(p) }
             }
@@ -634,6 +668,7 @@ private fun FeedList(
                 }
             }
         }
+    }
     }
 }
 
@@ -979,5 +1014,36 @@ private fun HomeStatusStrip(status: HomeStatus, onRetry: () -> Unit) {
         TextButton(onClick = { if (signIn) nav.push(Route.WebLogin()) else onRetry() }) {
             Text(if (signIn) "Sign in" else if (status is HomeStatus.Saved) "Refresh" else "Retry")
         }
+    }
+}
+
+/**
+ * Settings › Appearance's sample of the floating filter chips: the feed's own chip row
+ * (Best picked), on the top bar's surface when [solid], else outlined over what's under
+ * it, as the floating row is drawn over a feed. Inert: picks do nothing.
+ */
+@Composable
+internal fun FloatingChipsSample(solid: Boolean, modifier: Modifier = Modifier) {
+    val barColor = MaterialTheme.colorScheme.surface
+    Box(
+        modifier
+            .fillMaxWidth()
+            .then(if (solid) Modifier.drawBehind { drawRect(barColor) } else Modifier)
+            .padding(horizontal = 7.dp),
+    ) {
+        FeedChips(
+            outline = if (solid) 0f else 1f,
+            sort = PostSort.BEST,
+            time = TopTime.DAY,
+            state = rememberLazyListState(),
+            onPick = { _, _ -> },
+            isFrontpage = false,
+            forYou = false,
+            onForYou = {},
+            redditHome = false,
+            onRedditHome = null,
+            blend = false,
+            onBlend = null,
+        )
     }
 }

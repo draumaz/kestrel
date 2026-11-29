@@ -2,6 +2,18 @@ package xyz.draumaz.kestrel.feature.home
 
 import xyz.draumaz.kestrel.ui.SearchIcon
 import androidx.compose.runtime.mutableStateOf
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.key
+import androidx.lifecycle.viewmodel.compose.viewModel
+import xyz.draumaz.kestrel.feature.feed.Async
+import xyz.draumaz.kestrel.feature.feed.FeedChip
+import xyz.draumaz.kestrel.feature.feed.owner
+import xyz.draumaz.kestrel.model.Multireddit
+import xyz.draumaz.kestrel.model.Subreddit
+import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.VideoLibrary
 import xyz.draumaz.kestrel.feature.feed.openMediaBrowser
@@ -90,6 +102,8 @@ import xyz.draumaz.kestrel.feature.feed.SearchPill
 import xyz.draumaz.kestrel.nav.AppNavigator
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
+import xyz.draumaz.kestrel.nav.searchMorphSource
+import xyz.draumaz.kestrel.nav.searchMorphSourceText
 import xyz.draumaz.kestrel.settings.PostDisplay
 import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.settings.TopBarMenuItem
@@ -111,15 +125,29 @@ internal fun FrontpageTab(selected: Boolean) {
     val settings by app.settings.state.collectAsStateWithLifecycle()
     // Settings → "Posts tab shows r/all": plain r/all here, and Explore's All button opens the frontpage.
     val postsAll = settings.postsTabAll
-    val feedKey = settings.postsTabKey
+    val mainKey = settings.postsTabKey
     val forYou = !postsAll && settings.forYouFeed
     val homeOn = !postsAll && settings.redditHomeAllowed && settings.redditHomeFeed
     val blend = forYou && settings.blendHome && settings.redditHomeAllowed
     val blendState by app.forYou.redditHome.blendState.collectAsStateWithLifecycle()
     val expandable = settings.topBarMode == TopBarMode.EXPANDABLE
 
+    // Settings › Feed › Favorites on Home (#311): your favorite custom feeds and communities
+    // as a second row of chips. One shows here in place of the feed, which keeps its place
+    // for when you come back to it (its own chip, or Back).
+    val signedIn = username.isNotEmpty() && app.session.session?.anonymous == false
+    val favorites = if (settings.favoritesOnHome && signedIn) rememberHomeFavorites() else emptyList()
+    var favKey by rememberSaveable(username) { mutableStateOf<String?>(null) }
+    val fav = favorites.firstOrNull { it.key == favKey }
+    val feedKey = fav?.key ?: mainKey
+    val mainTitle = if (postsAll) "r/all" else if (homeOn) "Home" else if (blend) "Blend" else if (forYou) "For You" else "Frontpage"
+    val title = fav?.let { favoriteLabel(it) } ?: mainTitle
+
     // The top bar floats over the feed and follows the finger, in and out (#55).
-    val listState = rememberFeedListState()
+    val homeListState = rememberFeedListState()
+    // A favorite opens at its top; the feed's own list keeps where you were.
+    val listState = if (fav == null) homeListState else key(fav.key) { rememberFeedListState() }
+    BackHandler(enabled = selected && fav != null) { favKey = null }
     val scope = rememberCoroutineScope()
     val bar = rememberHidingBar(listState)
 
@@ -135,10 +163,16 @@ internal fun FrontpageTab(selected: Boolean) {
         wasSelected = selected
     }
 
+    // What the Search screen's field grows out of (#271). Only while this tab is the one
+    // shown: Home can keep every tab composed, and a hidden one mustn't be the source.
+    val searchSource = if (selected) Modifier.searchMorphSource() else Modifier
+    // Its words travel into the field's (#285).
+    val searchText = if (selected) Modifier.searchMorphSourceText() else Modifier
+
     // Full mode: Google-app style search bar with avatar.
     val actionRow: @Composable () -> Unit = {
         // The menu, without what's already in this bar (#78).
-        FullTopBar(username) { showFloatingToolbar(nav, username, { openMediaBrowser(nav, feedKey, listState) }, compact = true) }
+        FullTopBar(username, searchSource, searchText) { showFloatingToolbar(nav, username, { openMediaBrowser(nav, feedKey, listState) }, compact = true) }
     }
     // Full mode's title row, which scrolls with the feed (the feed insets it 7dp).
     val titleRow: @Composable () -> Unit = {
@@ -147,11 +181,11 @@ internal fun FrontpageTab(selected: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (postsAll) "r/all" else if (homeOn) "Home" else if (blend) "Blend" else if (forYou) "For You" else "Frontpage",
+                title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold,
             )
-            if (!homeOn && forYou) {
+            if (fav == null && !homeOn && forYou) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (blend) blendSubtitle(blendState) else "On your phone", // short, so it fits beside the title (#176)
@@ -171,7 +205,8 @@ internal fun FrontpageTab(selected: Boolean) {
     // It folds first, then the folded bar slides away as before (#226): the hiding bar
     // inside it only sees the scroll the feed itself takes.
     Box(Modifier.fillMaxSize().clipToBounds().then(if (expandable) Modifier.nestedScroll(collapsing) else Modifier).nestedScroll(bar).nestedScroll(fab)) {
-        PostListView(
+        // Its own list per feed: a favorite's state never mixes with the feed's.
+        key(feedKey) { PostListView(
             feedKey = feedKey,
             postsTab = true,
             header = if (expandable) null else titleRow,
@@ -181,17 +216,20 @@ internal fun FrontpageTab(selected: Boolean) {
             hideReadRequests = hideReadRequests,
             // Right under the bar when it's fully out, off the top when it's gone.
             floatingChipsY = if (!settings.floatingChips) null else bar::chipsY,
-        )
+            feedRow = if (favorites.isEmpty()) null else { outline ->
+                FavoritesRow(mainTitle, favorites, fav?.key, outline) { favKey = it }
+            },
+        ) }
         if (expandable) HidingTopBar(bar, Modifier.statusBarsPadding()) {
             CollapsingTitleBar(
                 collapsing,
-                if (postsAll) "r/all" else if (homeOn) "Home" else if (blend) "Blend" else if (forYou) "For You" else "Frontpage",
-                subtitle = if (!homeOn && forYou) (if (blend) blendSubtitle(blendState) else "On your phone") else null,
+                title,
+                subtitle = if (fav == null && !homeOn && forYou) (if (blend) blendSubtitle(blendState) else "On your phone") else null,
                 hasNavigation = LocalSideBar.current != null,
                 underStatusBar = false,
                 navigation = { SideBarButton() },
             ) {
-                IconButton(onClick = { nav.push(Route.Search()) }) { Icon(SearchIcon, "Search") }
+                IconButton(onClick = { nav.push(Route.Search()) }, modifier = searchSource) { Icon(SearchIcon, "Search") }
                 IconButton(onClick = { showFloatingToolbar(nav, username, { openMediaBrowser(nav, feedKey, listState) }) }) {
                     Icon(Icons.Rounded.MoreHoriz, "Toolbar")
                 }
@@ -203,7 +241,9 @@ internal fun FrontpageTab(selected: Boolean) {
             // The Full bar's own New post button already does it: not two of them.
             if (!expandable && settings.fullBarNewPost && settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
             fab.expanded,
-            onNewPost = { nav.push(Route.Submit()) },
+            settings.fabHideOnScroll,
+            // In a favorite community, a new post goes there.
+            onNewPost = { nav.push(Route.Submit(subreddit = fav?.takeIf { !it.multi }?.name)) },
             onSearch = { nav.push(Route.Search()) },
             onTop = { scope.launch { listState.animateScrollToItem(0) } },
             onRefresh = { refreshRequests++ },
@@ -228,16 +268,17 @@ private fun NewPostButton(onClick: () -> Unit) {
 
 /**
  * The Full top bar, Home's and Explore's (#172): ☰, the search bar (or the API usage), New
- * post if Settings has it there, and your picture, which opens [onAvatar].
+ * post if Settings has it there, and your picture, which opens [onAvatar]. [searchModifier]
+ * goes on the search bar itself (the Posts tab's: where the Search screen's field grows from).
  */
 @Composable
-internal fun FullTopBar(username: String, onAvatar: () -> Unit) {
+internal fun FullTopBar(username: String, searchModifier: Modifier = Modifier, textModifier: Modifier = Modifier, onAvatar: () -> Unit) {
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
     if (!settings.fullBarNewPost && !settings.showApiUsage) {
         // Without the New post button, Gmail's (#146): a fully round bar with "Search
         // Reddit" in the middle, the ☰ and your picture beside it, outside (#164).
-        RoundSearchBar(username, onAvatar)
+        RoundSearchBar(username, searchModifier, textModifier, onAvatar)
         return
     }
     Row(
@@ -255,7 +296,7 @@ internal fun FullTopBar(username: String, onAvatar: () -> Unit) {
         if (settings.showApiUsage) {
             ApiUsagePill(Modifier.weight(1f))
         } else {
-            SearchPill("Search Reddit", onClick = { nav.push(Route.Search()) }, modifier = Modifier.weight(1f))
+            SearchPill("Search Reddit", onClick = { nav.push(Route.Search()) }, modifier = Modifier.weight(1f).then(searchModifier), labelModifier = textModifier)
         }
         if (settings.fullBarNewPost) {
             Spacer(Modifier.width(4.dp))
@@ -267,7 +308,7 @@ internal fun FullTopBar(username: String, onAvatar: () -> Unit) {
 
 /** The Full bar as Gmail's (#146, #164): ☰, a fully round bar with "Search Reddit" in the middle, and your picture. */
 @Composable
-private fun RoundSearchBar(username: String, onAvatar: () -> Unit) {
+private fun RoundSearchBar(username: String, searchModifier: Modifier, textModifier: Modifier, onAvatar: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val nav = LocalNavigator.current
     val sideBar = LocalSideBar.current != null
@@ -277,12 +318,12 @@ private fun RoundSearchBar(username: String, onAvatar: () -> Unit) {
     ) {
         SideBarButton()
         Surface(
-            Modifier.weight(1f).height(56.dp),
+            Modifier.weight(1f).height(56.dp).then(searchModifier),
             shape = CircleShape,
             color = cs.surfaceContainerHigh,
         ) {
             Box(Modifier.fillMaxSize().clickable(onClickLabel = "Search Reddit") { nav.push(Route.Search()) }, contentAlignment = Alignment.Center) {
-                Text("Search Reddit", color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
+                Text("Search Reddit", textModifier, color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
             }
         }
         BarAvatar(username, onAvatar)
@@ -294,7 +335,14 @@ private fun RoundSearchBar(username: String, onAvatar: () -> Unit) {
  * Explore with that tab's [placeholder], and the tab's own buttons after it ([actions]).
  */
 @Composable
-internal fun TabSearchBar(placeholder: String, onSearch: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+internal fun TabSearchBar(
+    placeholder: String,
+    onSearch: () -> Unit,
+    // Where the Search screen's field grows from, and its words (#295): the shown tab's.
+    searchModifier: Modifier = Modifier,
+    textModifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val sideBar = LocalSideBar.current != null
     Row(
@@ -306,11 +354,11 @@ internal fun TabSearchBar(placeholder: String, onSearch: () -> Unit, actions: @C
         // with a magnifier; without, Gmail's round one with the words in the middle.
         val settings by app.settings.state.collectAsStateWithLifecycle()
         if (settings.fullBarNewPost) {
-            SearchPill(placeholder, onClick = onSearch, modifier = Modifier.weight(1f))
+            SearchPill(placeholder, onClick = onSearch, modifier = Modifier.weight(1f).then(searchModifier), labelModifier = textModifier)
         } else {
-            Surface(Modifier.weight(1f).height(56.dp), shape = CircleShape, color = cs.surfaceContainerHigh) {
+            Surface(Modifier.weight(1f).height(56.dp).then(searchModifier), shape = CircleShape, color = cs.surfaceContainerHigh) {
                 Box(Modifier.fillMaxSize().clickable(onClickLabel = placeholder, onClick = onSearch), contentAlignment = Alignment.Center) {
-                    Text(placeholder, color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
+                    Text(placeholder, textModifier, color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
                 }
             }
         }
@@ -473,8 +521,9 @@ private fun ToolbarPanel(
                             fontWeight = FontWeight.SemiBold,
                             color = cs.primary,
                         )
+                        // Four to a row, so seven layouts keep readable labels (#284).
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { PostDisplay.entries.chunked(4).forEach { all ->
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            val all = PostDisplay.entries
                             all.forEachIndexed { i, d ->
                                 val start = if (i == 0) 20.dp else PanelInner
                                 val end = if (i == all.lastIndex) 20.dp else PanelInner
@@ -497,7 +546,10 @@ private fun ToolbarPanel(
                                     Text(d.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+                            // A short last row keeps its buttons the same width as the others.
+                            repeat(4 - all.size) { Spacer(Modifier.weight(1f)) }
                         }
+                        } }
                     }
                     TopBarMenuItem.AUTOPLAY -> Row(
                         Modifier
@@ -529,4 +581,48 @@ private fun blendSubtitle(state: xyz.draumaz.kestrel.feature.foryou.RedditHomeEn
     is xyz.draumaz.kestrel.feature.foryou.RedditHomeEngine.BlendState.Unavailable ->
         if (state.signedOut) "Beta · Reddit Home signed out: showing For You" else "Beta · Reddit Home unavailable: showing For You"
     null -> "Your Reddit Home + For You · Beta"
+}
+
+/** One of Home's favorites (#311): a custom feed or a community, and its feed key. */
+@androidx.compose.runtime.Immutable
+internal data class HomeFavorite(val key: String, val name: String, val multi: Boolean)
+
+/** Your favorite custom feeds, then your favorite communities (not profiles), for Home's row (#311). */
+internal fun homeFavorites(multis: List<Multireddit>, subs: List<Subreddit>, owner: (Multireddit) -> String): List<HomeFavorite> =
+    multis.filter { it.isFavorited }.map { HomeFavorite("m::${owner(it)}::${it.name}", it.displayName, multi = true) } +
+        subs.filter { it.userHasFavorited && !it.name.startsWith("u_") }.map { HomeFavorite(it.name, it.name, multi = false) }
+
+private fun favoriteLabel(f: HomeFavorite): String = if (f.multi) f.name else subredditName("r/${f.name}")
+
+/** Your favorites, from the lists Explore and the side bar already load (no requests of their own). */
+@Composable
+private fun rememberHomeFavorites(): List<HomeFavorite> {
+    val vm = viewModel { SubscriptionsViewModel() }
+    val subs by vm.subs.collectAsStateWithLifecycle()
+    val multis by app.feed.multireddits.collectAsStateWithLifecycle()
+    // After an account switch: that account's, as Explore does.
+    val version by app.feed.version.collectAsStateWithLifecycle()
+    LaunchedEffect(version) {
+        if (vm.loadedFor != version) {
+            vm.loadedFor = version
+            vm.load(force = true)
+        }
+        app.feed.loadMultireddits()
+    }
+    return remember(subs, multis) {
+        homeFavorites((multis as? Async.Data)?.value.orEmpty(), (subs as? Async.Data)?.value.orEmpty()) { it.owner() }
+    }
+}
+
+/** Home's second row (#311): the feed itself, then each favorite. */
+@Composable
+private fun FavoritesRow(mainTitle: String, favorites: List<HomeFavorite>, selected: String?, outline: Float, onPick: (String?) -> Unit) {
+    LazyRow(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "") { FeedChip(mainTitle, selected == null, outline) { onPick(null) } }
+        items(favorites, key = { it.key }) { f -> FeedChip(favoriteLabel(f), f.key == selected, outline) { onPick(f.key) } }
+    }
 }

@@ -34,6 +34,13 @@ data class Post(
     /** The subreddit's icon (from `sr_detail`), or null: the card shows its first letter. */
     val subredditIcon: String? = null,
     val author: String,
+    /** The author's account id (t2_…), for their picture on cards (#270); empty when unknown. */
+    val authorFullname: String = "",
+    /**
+     * The author's picture when the post's own data has it (GraphQL's authorInfo, with the
+     * website sign-in): shown on cards without a lookup (#284). Null from the REST API.
+     */
+    val authorIcon: String? = null,
     val score: Int,
     val numComments: Int,
     /** Null when the source doesn't say (a card read from the Home page; GraphQL without the field). */
@@ -142,6 +149,10 @@ data class Post(
             val flair = d["link_flair_text"].str()
             val poll = content["poll_data"]
             val pollRaw = poll["options"].arr().orEmpty().filter { !it["text"].str().isNullOrEmpty() }
+            val subredditIcon = (d["sr_detail"]["community_icon"].str()?.ifEmpty { null } ?: d["sr_detail"]["icon_img"].str()?.ifEmpty { null })
+                ?.replace("&amp;", "&")
+            // For a Reddit Home card's icon before its full post comes.
+            SubredditIcons.remember(d["subreddit"].str() ?: "", subredditIcon)
 
             return Post(
                 id = d["id"].str() ?: "",
@@ -149,9 +160,10 @@ data class Post(
                 title = (d["title"].str() ?: "").trim(),
                 subreddit = d["subreddit"].str() ?: "",
                 subredditPrefixed = d["subreddit_name_prefixed"].str() ?: "",
-                subredditIcon = (d["sr_detail"]["community_icon"].str()?.ifEmpty { null } ?: d["sr_detail"]["icon_img"].str()?.ifEmpty { null })
-                    ?.replace("&amp;", "&"),
+                subredditIcon = subredditIcon,
                 author = d["author"].str() ?: "[deleted]",
+                authorFullname = d["author_fullname"].str() ?: "",
+                authorIcon = d["author_icon"].str()?.takeIf { it.startsWith("http") },
                 authorFlair = flairOf(d, "author"),
                 score = d["score"].int() ?: 0,
                 numComments = d["num_comments"].int() ?: 0,
@@ -192,7 +204,8 @@ data class Post(
                 hlsUrl = redditVideo?.get("hls_url").str()
                     ?: if (bareVreddit) "https://v.redd.it/${vreddit!!.pathSegments.first()}/HLSPlaylist.m3u8" else null,
                 fallbackVideoUrl = redditVideo?.get("fallback_url").str(),
-                gifMp4Url = content["preview"]["reddit_video_preview"]["fallback_url"].str(),
+                gifMp4Url = content["preview"]["reddit_video_preview"]["fallback_url"].str()
+                    ?: content["preview"]["images"][0]["variants"]["mp4"]["source"]["url"].str(),
                 gallery = gallery,
                 likes = d["likes"].bool(),
             )
@@ -202,16 +215,17 @@ data class Post(
             if (d["is_self"].isTrue()) return PostType.SELF
             if (hasGallery) return PostType.GALLERY
             if (isVideo) return PostType.VIDEO
-            when (d["post_hint"].str()) {
-                "image" -> return PostType.IMAGE
-                "rich:video", "hosted:video" -> return PostType.VIDEO
-            }
             val rawUrl = d["url"].str() ?: ""
             val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull()
             // Check the path without query params — preview.redd.it links end
             // with `.png?width=…&s=…`.
             val path = (parsed?.path ?: rawUrl).lowercase()
+            // Before post_hint: Reddit hints an i.redd.it GIF as "image" (#265).
             if (path.endsWith(".gif")) return PostType.GIF
+            when (d["post_hint"].str()) {
+                "image" -> return PostType.IMAGE
+                "rich:video", "hosted:video" -> return PostType.VIDEO
+            }
             if (path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png") || path.endsWith(".webp")) {
                 return PostType.IMAGE
             }

@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** One inbox tab's list (`where` = inbox | unread | messages | sent). */
+/** One inbox list (`where` = inbox | unread | mentions | messages | sent). */
 data class InboxTabState(
     val items: List<InboxItem> = emptyList(),
     val after: String? = null,
@@ -204,6 +204,34 @@ class InboxModule(private val c: AppContainer) : UserScoped {
         }
         // Replies and mentions also sit in Reddit's notification list (website sign-in).
         if (notifications && fullname.startsWith("t1_")) c.redditNotifications.markReadOnReddit(fullname.removePrefix("t1_"))
+    }
+
+    /**
+     * A conversation opened (#315): its unread messages, top-level or replies in a
+     * thread, read here and on Reddit in one request.
+     */
+    fun markReadMany(fullnames: List<String>) {
+        if (fullnames.isEmpty()) return
+        val ids = fullnames.toSet()
+        for (flow in tabs.values) {
+            flow.update { s ->
+                s.copy(
+                    items = s.items.map { item ->
+                        if (item.fullname !in ids && item.replies.none { it.fullname in ids }) item
+                        else item.copy(
+                            isNew = item.isNew && item.fullname !in ids,
+                            replies = item.replies.map { if (it.fullname in ids) it.copy(isNew = false) else it },
+                        )
+                    },
+                )
+            }
+        }
+        c.scope.launch {
+            try {
+                c.repository.markRead(fullnames.joinToString(","))
+                refreshUnread()
+            } catch (_: Exception) { /* keep optimistic state */ }
+        }
     }
 
     /** Optimistically marks one item unread locally and on the server. */
@@ -452,7 +480,8 @@ class InboxModule(private val c: AppContainer) : UserScoped {
     }
 
     companion object {
-        val TABS = listOf("All" to "inbox", "Unread" to "unread", "Messages" to "messages", "Sent" to "sent")
+        // Reddit's lists the Inbox chips show (#246): mentions has a list of its own.
+        val TABS = listOf("All" to "inbox", "Unread" to "unread", "Mentions" to "mentions", "Messages" to "messages", "Sent" to "sent")
 
         /** Mirrors the Settings flag (same prefs key as the Flutter build). */
         const val NOTIFY_INBOX_PREF = "notifyInbox"

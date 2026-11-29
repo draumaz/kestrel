@@ -1,8 +1,14 @@
 package xyz.draumaz.kestrel.feature.settings
 
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import xyz.draumaz.kestrel.feature.about.UpdateNoticeText
+import xyz.draumaz.kestrel.feature.about.getUpdate
+import xyz.draumaz.kestrel.feature.about.updateButtonLabel
 import xyz.draumaz.kestrel.feature.inbox.InboxNotifications
 import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Palette
@@ -12,9 +18,9 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -26,15 +32,17 @@ import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.AlternateEmail
+import xyz.draumaz.kestrel.settings.HeaderHeight
+import xyz.draumaz.kestrel.settings.CornerRoundness
+import xyz.draumaz.kestrel.settings.HomeFab
+import xyz.draumaz.kestrel.settings.ThreadFab
+import xyz.draumaz.kestrel.settings.ThreadFabPosition
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.DynamicFeed
-import xyz.draumaz.kestrel.settings.HomeFab
-import xyz.draumaz.kestrel.settings.ThreadFab
-import xyz.draumaz.kestrel.settings.ThreadFabPosition
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Edit
@@ -72,6 +80,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import xyz.draumaz.kestrel.feature.feed.BloomTopBar
+import xyz.draumaz.kestrel.feature.feed.collapsingHeader
+import xyz.draumaz.kestrel.feature.feed.rememberPageHeader
+import xyz.draumaz.kestrel.feature.feed.BarSearch
+import xyz.draumaz.kestrel.feature.feed.rememberBarSearch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -115,6 +130,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ThumbsUpDown
 import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.FontDownload
@@ -122,6 +138,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -148,6 +165,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -229,6 +248,8 @@ import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.settings.TopBarMenuItem
 import xyz.draumaz.kestrel.settings.ReadDim
 import xyz.draumaz.kestrel.settings.readDim
+import xyz.draumaz.kestrel.settings.AutoplayMode
+import xyz.draumaz.kestrel.settings.autoplayMode
 import xyz.draumaz.kestrel.settings.topBarMenu
 import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.ui.Overlays
@@ -275,23 +296,29 @@ private const val CUSTOM_MODEL = "\u0000custom"
 // gallery's "Kestrel" album.
 
 /** The main page's categories (#68), in groups: a section of the list, what's in it, its icon. */
+// Each row of Settings lives in one of these (2.0.108's layout): what the Posts tab shows,
+// what's read or hidden, how things look, how you get around, then threads and media.
 private val SETTINGS_CATEGORIES = listOf(
     listOf(
-        Triple("Feed", "Layout, sort, For You, what's hidden", Icons.Outlined.DynamicFeed),
+        Triple("Feed", "Posts tab feed, For You, sort", Icons.Outlined.DynamicFeed),
+        Triple("Read & hidden", "Read posts, history, filters, NSFW", Icons.Outlined.VisibilityOff),
         Triple("Digest", "The day's notable posts from your communities", Icons.Outlined.Newspaper),
-        Triple("Appearance", "Theme, font, app icon, navigation", Icons.Outlined.Palette),
-        Triple("Posts & comments", "Comment style, collapsing, swipes", Icons.Outlined.Forum),
+    ),
+    // What things look like and how you get around, apart from what you read (#276).
+    listOf(
+        Triple("Appearance", "Theme, font, text sizes, post layout", Icons.Outlined.Palette),
+        Triple("Navigation", "Bottom bar or side bar, top bar, Back", Icons.Outlined.Explore),
+        Triple("Posts & comments", "Comments, swipes, thread buttons, links", Icons.Outlined.Forum),
         Triple("Media", "Autoplay, NSFW blur, saving", Icons.Outlined.PermMedia),
     ),
     listOf(
         Triple("Notifications", "Inbox alerts", Icons.Outlined.Notifications),
         Triple("Translation", "Languages and service", Icons.Outlined.Translate),
-        Triple("AI summaries", "Key, model, style", Icons.Outlined.AutoAwesome),
+        Triple("AI", "Key and model, for summaries and Digest", Icons.Outlined.AutoAwesome),
     ),
     listOf(
-        Triple("Data & storage", "History, cache, backup", Icons.Outlined.Storage),
-        Triple("Account & keys", "Login, API keys, clear data", Icons.Outlined.ManageAccounts),
-        Triple("Power-user features", "API usage", Icons.Outlined.Tune),
+        Triple("Data & storage", "Recently visited, cache, backup", Icons.Outlined.Storage),
+        Triple("Account", "Login, Reddit and Giphy keys, API usage", Icons.Outlined.ManageAccounts),
     ),
     listOf(Triple("About", "Version, licenses", Icons.Outlined.Info)),
 )
@@ -301,19 +328,30 @@ private val SETTINGS_CATEGORIES = listOf(
 @Composable
 fun SettingsScreen(section: String? = null) {
     val nav = LocalNavigator.current
+    val listState = rememberLazyListState()
+    // Opened from the side bar, as a page of its own: the big header with Expandable,
+    // as Saved and History (#268). Pushed from elsewhere (←), the plain bar.
+    val sideBar = LocalSideBar.current != null
+    val header = rememberPageHeader(listState).takeIf { sideBar }
+    // From the side bar, search lives in the bar: with the big header a 🔍 that opens a field
+    // across it (#247), with the Full bar the tabs' round search bar (#285).
+    val queryState = remember { mutableStateOf("") }
+    val barSearch = if (sideBar && section == null) rememberBarSearch("Search settings", queryState) else null
     Scaffold(
+        Modifier.collapsingHeader(header),
         topBar = {
-            TopAppBar(
+            if (header != null || barSearch != null) BloomTopBar(section ?: "Settings", collapsing = header, search = barSearch)
+            else TopAppBar(
                 title = { Text(section ?: "Settings") },
                 navigationIcon = {
                     // Opened from the side bar (#111): ☰ instead of ←.
-                    if (LocalSideBar.current != null) SideBarButton()
+                    if (sideBar) SideBarButton()
                     else IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
             )
         },
     ) { padding ->
-        SettingsList(contentPadding = padding, section = section)
+        SettingsList(contentPadding = padding, section = section, listState = listState, barSearch = barSearch)
     }
 }
 
@@ -331,6 +369,9 @@ fun SettingsList(
     embedded: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(),
     section: String? = null,
+    listState: LazyListState = rememberLazyListState(),
+    // The bar's search (#247): its text filters the list, and the list's own field goes.
+    barSearch: BarSearch? = null,
 ) {
     val s by app.settings.state.collectAsStateWithLifecycle()
     val ctrl = app.settings
@@ -339,7 +380,10 @@ fun SettingsList(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
-    var query by remember { mutableStateOf("") }
+    var ownQuery by remember { mutableStateOf("") }
+    val query = barSearch?.query ?: ownQuery
+    // Appearance's group whose Preview sheet is open ("d:sub-…"), if any.
+    var previewGroup by remember { mutableStateOf<String?>(null) }
 
     // Secure-storage state, re-read after edits and account changes.
     var secureVersion by remember { mutableIntStateOf(0) }
@@ -401,19 +445,7 @@ fun SettingsList(
 
         // ---------------------------------------------------------------- Feed
         section("Feed")
-        tile("Post display", s.postDisplay.label, s.postDisplay.icon, onClick = launch {
-            pickOption(PostDisplay.entries.map { PickOption(it, it.label, icon = it.icon) }, s.postDisplay)
-                ?.let(ctrl::setPostDisplay)
-        })
-        // How much of a post's text feeds show (#186).
-        val textLines = listOf(PickOption(0, "Layout's default", "2 or 3 lines"), PickOption(5, "5 lines"), PickOption(10, "10 lines"))
-        tile("Post text in feeds", textLines.first { it.value == s.postTextLines }.label, Icons.AutoMirrored.Rounded.Notes, onClick = launch {
-            pickOption(textLines, s.postTextLines)?.let(ctrl::setPostTextLines)
-        })
-        switch(
-            "Subreddit icons", "Show each community's icon on posts instead of its first letter",
-            Icons.Rounded.Image, s.subredditIcons, ctrl::setSubredditIcons,
-        )
+        // What the Posts tab shows, and For You.
         tile("Default sort", s.defaultSort.label, Icons.AutoMirrored.Rounded.Sort, onClick = launch {
             pickOption(PostSort.entries.map { PickOption(it, it.label) }, s.defaultSort)?.let(ctrl::setDefaultSort)
         })
@@ -454,10 +486,6 @@ fun SettingsList(
                 }
             },
         )
-        switch(
-            "Auto-hide read items in \"For You\"", "Hide posts you've marked/opened as read",
-            Icons.Outlined.MarkEmailRead, s.autoHideReadForYou, ctrl::setAutoHideReadForYou,
-        )
         add(Entry("forYouDiscovery", "For You mix familiar discover new communities") {
             ForYouMixSlider(s.forYouDiscovery, ctrl::setForYouDiscovery)
         })
@@ -494,59 +522,22 @@ fun SettingsList(
                 )
             }
         }
-        switch(
-            "Floating filter chips", "On Home, subreddits and custom feeds, show the chips under the top bar when you scroll back up",
-            Icons.Rounded.FilterList, s.floatingChips, ctrl::setFloatingChips,
-        )
-        if (s.floatingChips) {
-            // #91: the solid top-bar background of 2.0.58, or the outlined chips over the posts as before.
-            tile("Floating chips background", if (s.floatingChipsSolid) "Solid" else "Transparent", Icons.Rounded.FilterList, onClick = launch {
-                pickOption(
-                    listOf(
-                        PickOption(false, "Transparent", "Just the outlined chips, over the posts"),
-                        PickOption(true, "Solid", "On the top bar's background, so posts don't show between the chips"),
-                    ),
-                    s.floatingChipsSolid,
-                )?.let(ctrl::setFloatingChipsSolid)
-            })
-        }
-        divider("feed-lists")
         tile("Keep feed for", "Home / For You: ${keepLabel(s.feedKeepMinutes)}, then a new feed (pull down to refresh anytime)", Icons.Outlined.Timer, onClick = launch {
             pickOption(listOf(10, 30, 60, 180).map { PickOption(it, keepLabel(it)) }, s.feedKeepMinutes)
                 ?.let(ctrl::setFeedKeepMinutes)
         })
         switch(
-            "Hide read posts", "Skip posts you've already read when your front page, For You and custom feeds load or refresh",
-            Icons.Outlined.VisibilityOff, s.hideReadPosts, ctrl::setHideReadPosts,
+            "Refresh feed on open", "Home / For You: coming back to Kestrel after a minute or more loads new posts, however long the feed is kept",
+            Icons.Rounded.Refresh, s.refreshFeedOnOpen, ctrl::setRefreshFeedOnOpen,
         )
-        if (s.hideReadPosts) {
-            switch(
-                "Also in subreddits", "Hide read posts when browsing a single subreddit too",
-                Icons.Outlined.VisibilityOff, s.hideReadInSubreddits, ctrl::setHideReadInSubreddits,
-            )
-        }
         switch(
-            "Mark read as you scroll",
-            if (s.trackHistory) "A post you scroll past counts as read" else "Needs history tracking turned on",
-            Icons.Rounded.DoneAll, s.markReadOnScroll, if (s.trackHistory) ctrl::setMarkReadOnScroll else null,
+            "\"New posts\" button", "Back on a feed that has newer posts, offer them with a button at the top. Off: pull down to refresh instead",
+            Icons.Rounded.ArrowUpward, s.newPostsPill, ctrl::setNewPostsPill,
         )
-        tile("Content filters", "Hide posts by keyword, domain, flair or subreddit", Icons.Outlined.FilterAlt) {
-            nav.push(Route.ContentFilters)
-        }
-        tile(
-            "Hide posts for",
-            "Posts you hide stay out of every feed for ${dayLabel(s.hiddenPostDays)}",
-            Icons.Outlined.VisibilityOff,
-            onClick = launch {
-                pickOption(listOf(1, 3, 7, 30, 90).map { PickOption(it, dayLabel(it)) }, s.hiddenPostDays)
-                    ?.let(ctrl::setHiddenPostDays)
-            },
+        switch(
+            "Favorites on Home", "Your favorite communities and custom feeds as a row of chips on Home: tap one to show it there",
+            Icons.Rounded.Star, s.favoritesOnHome, ctrl::setFavoritesOnHome,
         )
-        tile(
-            "Hidden subreddits",
-            "Hidden from your front page for 7 days" + (if (hiddenSubs.isEmpty()) " · none now" else " · ${hiddenSubs.size} now"),
-            Icons.Rounded.DoNotDisturbOn,
-        ) { showHiddenSubsDialog() }
         divider("feed")
 
         // ---------------------------------------------------------------- Digest
@@ -578,7 +569,7 @@ fun SettingsList(
                         "Inbox moves to Profile",
                         "To keep the bottom bar uncluttered, Digest takes Inbox's place there, and Inbox moves into Profile: " +
                             "the envelope at the top of Profile opens it, with your unread count.\n\n" +
-                            "You can bring it back as a tab in Settings › Appearance › Inbox in Profile.",
+                            "You can bring it back as a tab in Settings › Navigation › Inbox in Profile.",
                         close = "Got it",
                     )
                     ctrl.setInboxInProfile(true)
@@ -609,7 +600,7 @@ fun SettingsList(
             switch(
                 "Use AI",
                 if (aiKeySet) "Your AI key picks and explains the posts. Sends titles, the start of text posts, their numbers and your top interests to your AI provider"
-                else "Needs an AI key: Settings › AI summaries",
+                else "Needs an AI key: Settings › AI",
                 Icons.Outlined.AutoAwesome, s.digestAi && aiKeySet, if (aiKeySet || s.digestAi) ctrl::setDigestAi else null,
             )
             if (s.digestAi && aiKeySet) {
@@ -655,34 +646,124 @@ fun SettingsList(
         }
         divider("digest")
 
+        // ---------------------------------------------------------------- Read & hidden
+        section("Read & hidden")
+        // What counts as read and what it does, then what's kept out of your feeds.
+        switch(
+            "Track history", if (s.dimRead) "Remember and dim viewed posts (local only)" else "Remember viewed posts (local only)",
+            Icons.Outlined.Visibility, s.trackHistory, ctrl::setTrackHistory,
+        )
+        if (s.trackHistory) {
+            switch(
+                "Save search history", "Keep your recent searches in Search (local only)",
+                Icons.Rounded.History, s.saveSearchHistory, ctrl::setSaveSearchHistory,
+            )
+            tile(
+                "Dim read posts",
+                when (s.readDim) {
+                    ReadDim.OFF -> "Off: read posts look like new ones"
+                    ReadDim.CARD -> "Whole card"
+                    ReadDim.TEXT -> "Text only: titles and text fade, images stay bright"
+                },
+                Icons.Outlined.Visibility,
+                onClick = launch {
+                    pickOption(
+                        listOf(PickOption(ReadDim.CARD, "Whole card"), PickOption(ReadDim.TEXT, "Text only", "Images and videos stay bright"), PickOption(ReadDim.OFF, "Off", "History is still kept")),
+                        s.readDim,
+                    )?.let(ctrl::setReadDim)
+                },
+            )
+        }
+        switch(
+            "Hide read posts", "Skip posts you've already read when your front page, For You and custom feeds load or refresh",
+            Icons.Outlined.VisibilityOff, s.hideReadPosts, ctrl::setHideReadPosts,
+        )
+        if (s.hideReadPosts) {
+            switch(
+                "Also in subreddits", "Hide read posts when browsing a single subreddit too",
+                Icons.Outlined.VisibilityOff, s.hideReadInSubreddits, ctrl::setHideReadInSubreddits,
+            )
+        }
+        switch(
+            "Mark read as you scroll",
+            if (s.trackHistory) "A post you scroll past counts as read" else "Needs history tracking turned on",
+            Icons.Rounded.DoneAll, s.markReadOnScroll, if (s.trackHistory) ctrl::setMarkReadOnScroll else null,
+        )
+        switch(
+            "Auto-hide read items in \"For You\"", "Hide posts you've marked/opened as read",
+            Icons.Outlined.MarkEmailRead, s.autoHideReadForYou, ctrl::setAutoHideReadForYou,
+        )
+        divider("read-filters")
+        tile("Content filters", "Hide posts by keyword, domain, flair or subreddit", Icons.Outlined.FilterAlt) {
+            nav.push(Route.ContentFilters)
+        }
+        tile(
+            "Hide posts for",
+            "Posts you hide stay out of every feed for ${dayLabel(s.hiddenPostDays)}",
+            Icons.Outlined.VisibilityOff,
+            onClick = launch {
+                pickOption(listOf(1, 3, 7, 30, 90).map { PickOption(it, dayLabel(it)) }, s.hiddenPostDays)
+                    ?.let(ctrl::setHiddenPostDays)
+            },
+        )
+        tile(
+            "Hidden subreddits",
+            "Hidden from your front page for 7 days" + (if (hiddenSubs.isEmpty()) " · none now" else " · ${hiddenSubs.size} now"),
+            Icons.Rounded.DoNotDisturbOn,
+        ) { showHiddenSubsDialog() }
+        // Content filters' switch, here too: beside the blur is where people look for it (#94).
+        switch(
+            "Hide NSFW posts", "Remove them from feeds and search instead of blurring",
+            Icons.Rounded.NoAdultContent, filters.hideNsfw, app.contentFilters::setHideNsfw,
+        )
+        divider("read")
+
         // ---------------------------------------------------------------- Appearance
         section("Appearance")
-        // Light / dark, AMOLED, wallpaper colours, the accent and the palette style: one page (#114).
-        add(Entry("t:Theme & colours", "Theme & colours ${themeSummary(s)} dark light AMOLED black accent color colour wallpaper dynamic palette style hex") {
-            SettingTile("Theme & colours", themeSummary(s), Icons.Outlined.FormatPaint, onClick = { nav.push(Route.ThemeColors) })
+        // Every choice is made right here, not in a sheet or on another page. A group's
+        // Preview opens the sample with that group's options under it (#288): try them there.
+        // Ordered by how much each changes a post: layout, colour, text, then the rest.
+        val previewable = @Composable { key: String, title: String ->
+            SettingsSubheading(title, onPreview = { previewGroup = key })
+        }
+        add(Entry("d:sub-layout", null) { previewable("d:sub-layout", "Layout") })
+        // How posts look in feeds.
+        add(Entry("t:Post display", "Post display ${s.postDisplay.label} layout cards compact calm mini default") {
+            InlineChoice("Post layout", null, PostDisplay.entries.map { Choice(it, it.label, it.icon) }, s.postDisplay, onSelect = ctrl::setPostDisplay)
         })
-        tile("App font", s.appFont.label, Icons.Rounded.FontDownload, onClick = launch {
-            pickOption(AppFont.entries.map { PickOption(it, it.label, subtitle = it.description) }, s.appFont)?.let(ctrl::setAppFont)
+        // How round posts' cards and media are (#283).
+        add(Entry("t:Corner roundness", "Corner roundness ${s.cornerRoundness.label} round medium small square corners") {
+            InlineChoice("Corner roundness", null, CornerRoundness.entries.map { Choice(it, it.label) }, s.cornerRoundness, onSelect = ctrl::setCornerRoundness)
         })
         switch(
-            "r/ before subreddit names", "Show \"r/pics\" on posts and lists. Off: just \"pics\"",
+            "Subreddit icons", "Show each community's icon on posts instead of its first letter",
+            Icons.Rounded.Image, s.subredditIcons, ctrl::setSubredditIcons,
+        )
+        switch(
+            "Poster's picture on posts", "A small profile picture on the community's icon. One more Reddit request per page of posts",
+            Icons.Rounded.AccountCircle, s.postAvatars, ctrl::setPostAvatars,
+        )
+        switch(
+            "r/ and u/ before names", "Show \"r/pics\" and \"u/name\" on posts, comments and lists. Off: just \"pics\" and \"name\"",
             Icons.Rounded.Tag, s.subredditPrefix, ctrl::setSubredditPrefix,
         )
-        switch(
-            "u/ before your name in the side bar", "Show \"u/you\" at the top of the side bar. Off: just \"you\"",
-            Icons.Rounded.AlternateEmail, s.sideBarUserPrefix, ctrl::setSideBarUserPrefix,
-        )
-        add(Entry("appIcon", "App icon launcher home screen colour") {
-            val current = AppIcon.parse(s.appIcon)
-            SettingTile("App icon", current.label, onClick = {
-                scope.launch {
-                    val picked = pickAppIcon(current) ?: return@launch
-                    if (picked == current) return@launch
-                    ctrl.setAppIcon(picked.key)
-                    AppIcon.apply(context, picked)
-                    nav.showSnackbar("App icon changed. Your home screen can take a few seconds to update.")
-                }
-            }, leading = { AppIconPreview(current, 24.dp) })
+        // How much of a post's text feeds show (#186).
+        add(Entry("t:Post text in feeds", "Post text in feeds layout's default 2 or 3 lines 5 lines 10 lines") {
+            InlineChoice(
+                "Post text in feeds", null,
+                listOf(Choice(0, "Default"), Choice(5, "5 lines"), Choice(10, "10 lines")), s.postTextLines,
+                subtitle = "Default: the layout's 2 or 3 lines", onSelect = ctrl::setPostTextLines,
+            )
+        })
+        // Light / dark, AMOLED, wallpaper colours, the accent and the palette style (#114):
+        // the Theme & colours page's controls.
+        add(Entry("d:sub-colour", null) { previewable("d:sub-colour", "Colour") })
+        add(Entry("x:themeColors", "Theme & colours ${themeSummary(s)} dark light AMOLED black accent color colour wallpaper dynamic palette style hex mode") {
+            ThemeColorsContent(showPreview = false)
+        })
+        add(Entry("d:sub-text", null) { previewable("d:sub-text", "Text") })
+        add(Entry("t:App font", "App font ${s.appFont.label} ${AppFont.entries.joinToString(" ") { it.label }}") {
+            InlineChoice("App font", Icons.Rounded.FontDownload, AppFont.entries.map { Choice(it, it.label) }, s.appFont, subtitle = s.appFont.description, onSelect = ctrl::setAppFont)
         })
         tile("Font size", "${(s.textScale * 100).roundToInt()}% of normal", Icons.Rounded.FormatSize)
         add(Entry("fontSlider", null) {
@@ -721,9 +802,6 @@ fun SettingsList(
         add(Entry("t:Post text size", "Post text body description text size font bigger smaller") {
             TextScaleRow("Post text", s.postTextScale, ctrl::setPostTextScale)
         })
-        add(Entry("t:Comments size", "Comments text size font bigger smaller") {
-            TextScaleRow("Comments", s.commentTextScale, ctrl::setCommentTextScale)
-        })
         val defaultSizes = s.textScale == 1.0 && s.titleTextScale == 1.0 && s.postTextScale == 1.0 && s.commentTextScale == 1.0
         tile(
             "Reset text sizes",
@@ -732,50 +810,52 @@ fun SettingsList(
             enabled = !defaultSizes,
             onClick = ctrl::resetTextScales,
         )
-        divider("appearance-nav")
-        tile("Top bar", s.topBarMode.label, Icons.Rounded.ViewHeadline, onClick = launch {
-            pickOption(TopBarMode.entries.map { PickOption(it, it.label, it.description) }, s.topBarMode)
-                ?.let(ctrl::setTopBarMode)
+        // Its preview is a sample thread.
+        add(Entry("d:sub-comments", null) { previewable("d:sub-comments", "Comments") })
+        add(Entry("t:Comments size", "Comments text size font bigger smaller") {
+            TextScaleRow("Comments", s.commentTextScale, ctrl::setCommentTextScale)
         })
-        if (s.topBarMode == TopBarMode.FULL) {
-            switch(
-                "New post in the top bar", "A New post button beside your profile picture",
-                Icons.Outlined.PostAdd, s.fullBarNewPost, ctrl::setFullBarNewPost,
-            )
+        // …and theirs the floating chips.
+        add(Entry("d:sub-chips", null) { previewable("d:sub-chips", "Floating filter chips") })
+        switch(
+            "Floating filter chips", "On Home, subreddits and custom feeds, show the chips under the top bar when you scroll back up",
+            Icons.Rounded.FilterList, s.floatingChips, ctrl::setFloatingChips,
+        )
+        if (s.floatingChips) {
+            // #91: the solid top-bar background of 2.0.58, or the outlined chips over the posts as before.
+            add(Entry("t:Floating chips background", "Floating chips background transparent solid") {
+                InlineChoice(
+                    "Floating chips background", null,
+                    listOf(Choice(false, "Transparent"), Choice(true, "Solid")), s.floatingChipsSolid,
+                    subtitle = if (s.floatingChipsSolid) "On the top bar's background" else "Just the outlined chips, over the posts",
+                    onSelect = ctrl::setFloatingChipsSolid,
+                )
+            })
         }
-        tile(
-            "Top bar menu", "Choose and order the buttons in the menu " + if (s.topBarMode == TopBarMode.EXPANDABLE) "⋯ opens" else "your profile picture opens",
-            Icons.Rounded.Tune,
-        ) { showTopBarMenuSettings(s.topBarMode) }
-        tile("Floating button", s.homeFab.label, Icons.Rounded.Edit, onClick = launch {
-            pickOption(HomeFab.entries.map { PickOption(it, it.label) }, s.homeFab)?.let(ctrl::setHomeFab)
+        // What a preview can't show, last: no Preview here.
+        add(Entry("d:sub-other", null) { SettingsSubheading("Other") })
+        // A sheet that doesn't leave the page; the launcher icon isn't in the preview.
+        add(Entry("appIcon", "App icon launcher home screen colour") {
+            val current = AppIcon.parse(s.appIcon)
+            SettingTile("App icon", current.label, onClick = {
+                scope.launch {
+                    val picked = pickAppIcon(current) ?: return@launch
+                    if (picked == current) return@launch
+                    ctrl.setAppIcon(picked.key)
+                    AppIcon.apply(context, picked)
+                    nav.showSnackbar("App icon changed. Your home screen can take a few seconds to update.")
+                }
+            }, leading = { AppIconPreview(current, 24.dp) })
         })
-        tile("Floating button in threads", s.threadFab.label, Icons.Outlined.ModeComment, onClick = launch {
-            pickOption(ThreadFab.entries.map { PickOption(it, it.label) }, s.threadFab)?.let(ctrl::setThreadFab)
-        })
-        tile("Jump button position in threads", s.threadFabPosition.label, Icons.Rounded.KeyboardArrowDown, onClick = launch {
-            pickOption(ThreadFabPosition.entries.map { PickOption(it, it.label) }, s.threadFabPosition)?.let(ctrl::setThreadFabPosition)
-        })
         switch(
-            "Next comment button",
-            "Jump to the next top-level comment in threads (long-press: the previous one)",
-            Icons.Rounded.KeyboardArrowDown, s.threadJumpNext, ctrl::setThreadJumpNext,
+            "u/ before your name in the side bar", "Show \"u/you\" at the top of the side bar. Off: just \"you\"",
+            Icons.Rounded.AlternateEmail, s.sideBarUserPrefix, ctrl::setSideBarUserPrefix,
         )
-        switch(
-            "Hide thread buttons while scrolling",
-            "They step aside while your finger scrolls a thread and come back when it stops",
-            Icons.Rounded.UnfoldLess, s.threadButtonsHideOnScroll, ctrl::setThreadButtonsHideOnScroll,
-        )
-        switch(
-            "Jump to OP's comments button",
-            "Show a button in threads to jump between comments by the original poster",
-            Icons.Rounded.RecordVoiceOver, s.threadJumpOp, ctrl::setThreadJumpOp,
-        )
-        switch(
-            "Jump to your comments button",
-            "Show a button in threads to jump between your own comments",
-            Icons.Rounded.Person, s.threadJumpMine, ctrl::setThreadJumpMine,
-        )
+        divider("appearance")
+
+        // ---------------------------------------------------------------- Navigation
+        section("Navigation")
+        // Bottom bar or side bar, the tabs, and the top bar.
         tile("Navigation", NAV_STYLES[s.navStyle.coerceIn(0, 2)].first, Icons.Rounded.Menu, onClick = launch {
             pickOption(NAV_STYLES.mapIndexed { i, (l, d) -> PickOption(i, l, d) }, s.navStyle)?.let(ctrl::setNavStyle)
         })
@@ -819,7 +899,46 @@ fun SettingsList(
             "Back leaves the app", "On the Posts tab, once there's nothing else for back to do. Off: back never leaves the app",
             Icons.AutoMirrored.Rounded.ExitToApp, s.backLeavesApp, ctrl::setBackLeavesApp,
         )
-        divider("appearance")
+        divider("navigation-bar")
+        tile("Top bar", s.topBarMode.label, Icons.Rounded.ViewHeadline, onClick = launch {
+            pickOption(TopBarMode.entries.map { PickOption(it, it.label, it.description) }, s.topBarMode)
+                ?.let(ctrl::setTopBarMode)
+        })
+        if (s.topBarMode == TopBarMode.EXPANDABLE) {
+            tile("Header height", s.headerHeight.label, Icons.Rounded.Height, onClick = launch {
+                pickOption(HeaderHeight.entries.map { PickOption(it, it.label, it.description) }, s.headerHeight)
+                    ?.let(ctrl::setHeaderHeight)
+            })
+        }
+        if (s.topBarMode == TopBarMode.FULL) {
+            switch(
+                "New post in the top bar", "A New post button beside your profile picture",
+                Icons.Outlined.PostAdd, s.fullBarNewPost, ctrl::setFullBarNewPost,
+            )
+        }
+        tile(
+            "Top bar menu", "Choose and order the buttons in the menu " + if (s.topBarMode == TopBarMode.EXPANDABLE) "⋯ opens" else "your profile picture opens",
+            Icons.Rounded.Tune,
+        ) { showTopBarMenuSettings(s.topBarMode) }
+        tile("Floating button on Home", s.homeFab.label, Icons.Rounded.Edit, onClick = launch {
+            pickOption(HomeFab.entries.map { PickOption(it, it.label) }, s.homeFab)?.let(ctrl::setHomeFab)
+        })
+        // Subreddits' own button, or Home's (#300). -1 is "Same as Home" (null is a dismissed picker).
+        tile(
+            "Floating button in subreddits", s.subredditFab?.label ?: "Same as Home (${s.homeFab.label})", Icons.Rounded.Edit,
+            onClick = launch {
+                pickOption(
+                    listOf(PickOption(-1, "Same as Home", s.homeFab.label)) + HomeFab.entries.map { PickOption(it.ordinal, it.label) },
+                    s.subredditFab?.ordinal ?: -1,
+                )?.let { ctrl.setSubredditFab(HomeFab.entries.getOrNull(it)) }
+            },
+        )
+        switch(
+            "Hide the floating button while scrolling",
+            "It slips away as you scroll down and comes back on the way up, instead of just folding",
+            Icons.Rounded.UnfoldLess, s.fabHideOnScroll, ctrl::setFabHideOnScroll,
+        )
+        divider("navigation")
 
         // ---------------------------------------------------------------- Posts & comments
         section("Posts & comments")
@@ -845,6 +964,12 @@ fun SettingsList(
             "Collapse only the replies",
             "Collapsing a comment keeps its own text and hides its replies",
             Icons.Rounded.UnfoldLess, s.collapseRepliesOnly, ctrl::setCollapseRepliesOnly,
+        )
+        switch(
+            "Comment buttons only on tap",
+            if (s.tapToCollapse) "Vote, Reply and the rest show when you long-press a comment; the score stays by its time"
+            else "Vote, Reply and the rest show when you tap a comment; the score stays by its time",
+            Icons.Rounded.TouchApp, s.commentButtonsOnTap, ctrl::setCommentButtonsOnTap,
         )
         switch(
             "Profile pictures in comments",
@@ -906,13 +1031,60 @@ fun SettingsList(
             "Web links open in an in-app browser tab instead of your browser app",
             Icons.Rounded.OpenInBrowser, s.inAppBrowser, ctrl::setInAppBrowser,
         )
+        tile(
+            "Open reddit links in Kestrel",
+            "Already supported via the Android \"open with\" chooser. To make Kestrel the verified default, " +
+                "enable it under system app settings › Open by default.",
+            Icons.Rounded.Link,
+        )
+        divider("posts-threads")
+        // The floating buttons in a thread.
+        tile("Floating button in threads", s.threadFab.label, Icons.Outlined.ModeComment, onClick = launch {
+            pickOption(ThreadFab.entries.map { PickOption(it, it.label) }, s.threadFab)?.let(ctrl::setThreadFab)
+        })
+        tile("Jump button position in threads", s.threadFabPosition.label, Icons.Rounded.KeyboardArrowDown, onClick = launch {
+            pickOption(ThreadFabPosition.entries.map { PickOption(it, it.label) }, s.threadFabPosition)?.let(ctrl::setThreadFabPosition)
+        })
+        switch(
+            "Next comment button",
+            "Jump to the next top-level comment in threads (long-press: the previous one)",
+            Icons.Rounded.KeyboardArrowDown, s.threadJumpNext, ctrl::setThreadJumpNext,
+        )
+        switch(
+            "Hide thread buttons while scrolling",
+            "They step aside while your finger scrolls a thread and come back when it stops",
+            Icons.Rounded.UnfoldLess, s.threadButtonsHideOnScroll, ctrl::setThreadButtonsHideOnScroll,
+        )
+        switch(
+            "Reopen threads where you left off",
+            "A thread you read before opens at the comment you were on, with Top to go back up",
+            Icons.Rounded.History, s.resumeThreads, ctrl::setResumeThreads,
+        )
+        switch(
+            "Jump to OP's comments button",
+            "Show a button in threads to jump between comments by the original poster",
+            Icons.Rounded.RecordVoiceOver, s.threadJumpOp, ctrl::setThreadJumpOp,
+        )
+        switch(
+            "Jump to your comments button",
+            "Show a button in threads to jump between your own comments",
+            Icons.Rounded.Person, s.threadJumpMine, ctrl::setThreadJumpMine,
+        )
         divider("posts")
 
         // ---------------------------------------------------------------- Media
         section("Media")
-        switch(
-            "Autoplay videos", if (s.autoplaySound) "Play videos as you scroll the feed" else "Play videos muted as you scroll the feed",
-            Icons.Outlined.PlayCircleOutline, s.autoplayMedia, ctrl::setAutoplayMedia,
+        // Off, on Wi-Fi only, or always: the old switch plus the network (Reddit feedback).
+        val autoplay = autoplayMode(s.autoplayMedia, s.autoplayWifiOnly)
+        tile(
+            "Autoplay videos",
+            when (autoplay) {
+                AutoplayMode.OFF -> "Off"
+                AutoplayMode.WIFI -> "On Wi-Fi only: play videos${if (s.autoplaySound) "" else " muted"} as you scroll the feed"
+                AutoplayMode.ALWAYS -> if (s.autoplaySound) "Play videos as you scroll the feed" else "Play videos muted as you scroll the feed"
+            },
+            Icons.Outlined.PlayCircleOutline,
+            onClick = launch { pickOption(AutoplayMode.entries.map { PickOption(it, it.label) }, autoplay)?.let(ctrl::setAutoplayMode) },
         )
         if (s.autoplayMedia) {
             switch(
@@ -933,11 +1105,6 @@ fun SettingsList(
             Icons.Rounded.ViewCarousel, s.feedGalleryCarousel, ctrl::setFeedGalleryCarousel,
         )
         switch("Blur NSFW media", "Tap to reveal blurred images", Icons.Rounded.BlurOn, s.blurNsfw, ctrl::setBlurNsfw)
-        // Content filters' switch, here too: beside the blur is where people look for it (#94).
-        switch(
-            "Hide NSFW posts", "Remove them from feeds and search instead of blurring",
-            Icons.Rounded.NoAdultContent, filters.hideNsfw, app.contentFilters::setHideNsfw,
-        )
         switch(
             "Data-saver thumbnails", "Load smaller preview images in feeds (faster, less data)",
             Icons.Outlined.Image, s.midResThumbnails, ctrl::setMidResThumbnails,
@@ -997,13 +1164,17 @@ fun SettingsList(
         )
         tile(
             "Translation service",
-            (when (s.translateService) { "azure" -> "Azure Translator"; "deepl" -> "DeepL"; else -> "OpenAI (your AI key)" }) +
+            (when (s.translateService) { "azure" -> "Azure Translator"; "deepl" -> "DeepL"; else -> "Your AI service" }) +
                 " · for languages your phone can't translate",
             Icons.Outlined.Dns,
             onClick = launch {
                 pickOption(
                     listOf(
-                        PickOption("openai", "OpenAI", "Your AI summaries key; each translation costs a little"),
+                        // Whatever AI summaries use: OpenAI, or any OpenAI-compatible base URL (#299).
+                        PickOption(
+                            "openai", "Your AI service",
+                            "Your AI summaries key and base URL: OpenAI, or an OpenAI-compatible one like Grok, Groq or Gemini; each translation costs a little",
+                        ),
                         PickOption("azure", "Azure Translator", "Your Azure key; 2 million characters a month free"),
                         PickOption("deepl", "DeepL", "Your DeepL API key"),
                     ),
@@ -1057,7 +1228,7 @@ fun SettingsList(
         divider("translation")
 
         // ---------------------------------------------------------------- AI
-        section("AI summaries")
+        section("AI")
         // With a custom endpoint the key is that provider's (Groq, OpenRouter, a LiteLLM key…).
         val keyLabel = if (s.aiUseCustomUrl) "API key" else "OpenAI API key"
         tile(
@@ -1136,10 +1307,6 @@ fun SettingsList(
 
         // ---------------------------------------------------------------- Data & storage
         section("Data & storage")
-        switch(
-            "Track history", if (s.dimRead) "Remember and dim viewed posts (local only)" else "Remember viewed posts (local only)",
-            Icons.Outlined.Visibility, s.trackHistory, ctrl::setTrackHistory,
-        )
         if (s.trackHistory) {
             // Like Sync for Reddit's: the subreddits you open most stay on top (#92).
             tile(
@@ -1149,21 +1316,6 @@ fun SettingsList(
                         listOf(PickOption(false, "Most recent first"), PickOption(true, "Most visited first", "The subreddits you open most stay on top")),
                         s.recentSubsByVisits,
                     )?.let(ctrl::setRecentSubsByVisits)
-                },
-            )
-            tile(
-                "Dim read posts",
-                when (s.readDim) {
-                    ReadDim.OFF -> "Off: read posts look like new ones"
-                    ReadDim.CARD -> "Whole card"
-                    ReadDim.TEXT -> "Text only: titles and text fade, images stay bright"
-                },
-                Icons.Outlined.Visibility,
-                onClick = launch {
-                    pickOption(
-                        listOf(PickOption(ReadDim.CARD, "Whole card"), PickOption(ReadDim.TEXT, "Text only", "Images and videos stay bright"), PickOption(ReadDim.OFF, "Off", "History is still kept")),
-                        s.readDim,
-                    )?.let(ctrl::setReadDim)
                 },
             )
         }
@@ -1212,7 +1364,7 @@ fun SettingsList(
         divider("data")
 
         // ---------------------------------------------------------------- Account
-        section("Account & keys")
+        section("Account")
         tile(
             "Login method",
             if (web) "Website session (no API key) — unofficial" else "Reddit API key (recommended)",
@@ -1246,6 +1398,12 @@ fun SettingsList(
                 secureVersion++
             },
         )
+        switch(
+            "Show API usage instead of search",
+            "Replace the search bar on the Posts screen with your live Reddit API rate-limit usage",
+            Icons.Rounded.Speed, s.showApiUsage, ctrl::setShowApiUsage,
+        )
+        add(Entry("rateLimit", "API usage") { RateLimitTile() })
         tile(
             "Clear all data", "Wipes credentials, tokens and login", Icons.Rounded.DeleteForever,
             titleColor = cs.error, iconTint = cs.error,
@@ -1264,21 +1422,15 @@ fun SettingsList(
         )
         divider("account")
 
-        // ---------------------------------------------------------------- Power-user
-        section("Power-user features")
-        switch(
-            "Show API usage instead of search",
-            "Replace the search bar on the Posts screen with your live Reddit API rate-limit usage",
-            Icons.Rounded.Speed, s.showApiUsage, ctrl::setShowApiUsage,
-        )
-        add(Entry("rateLimit", "API usage") { RateLimitTile() })
-        divider("power")
-
         // ---------------------------------------------------------------- About
         section("About")
         tile("What's new", "Kestrel ${BuildConfig.VERSION_NAME} · what changed in each release", Icons.Rounded.NewReleases) { nav.push(Route.WhatsNew) }
         if (UpdateChecker.enabled) {
             switch("Check for updates", "Check GitHub releases on launch", Icons.Rounded.SystemUpdate, s.checkUpdates, ctrl::setCheckUpdates)
+            if (s.checkUpdates) {
+                switch("Once a week at most", "Check on launch no more than once every 7 days", Icons.Rounded.SystemUpdate, s.updateCheckWeekly, ctrl::setUpdateCheckWeekly)
+            }
+            switch("Install updates in the app", "Kestrel downloads the update and Android installs it; off: download it in your browser", Icons.Rounded.SystemUpdate, s.installUpdatesInApp, ctrl::setInstallUpdatesInApp)
             tile("Check now", icon = Icons.Rounded.Update, onClick = launch { checkUpdatesNow() })
         }
         if (Analytics.enabled) {
@@ -1288,12 +1440,6 @@ fun SettingsList(
                 Icons.Outlined.Insights, s.analytics, ctrl::setAnalytics,
             )
         }
-        tile(
-            "Open reddit links in Kestrel",
-            "Already supported via the Android \"open with\" chooser. To make Kestrel the verified default, " +
-                "enable it under system app settings › Open by default.",
-            Icons.Rounded.Link,
-        )
         tile("Content & conduct policy", icon = Icons.Rounded.Gavel) { nav.push(Route.Policy) }
         tile("Open-source licenses", "Fonts: Google Sans, Plus Jakarta Sans, Unbounded (SIL OFL 1.1)", Icons.Rounded.Description, onClick = launch {
             val text = withContext(Dispatchers.IO) {
@@ -1325,13 +1471,13 @@ fun SettingsList(
 
     // Rows sit in rounded containers, joined until a gap ("d:"): a row's outer
     // corners are round only where the container starts or ends (#68).
-    val row = @Composable { i: Int ->
-        val e = shown[i]
+    val rowOf = @Composable { rows: List<Entry>, i: Int ->
+        val e = rows[i]
         if (e.key.startsWith("d:")) {
             e.content()
         } else {
-            val first = shown.getOrNull(i - 1)?.key?.startsWith("d:") != false
-            val last = shown.getOrNull(i + 1)?.key?.startsWith("d:") != false
+            val first = rows.getOrNull(i - 1)?.key?.startsWith("d:") != false
+            val last = rows.getOrNull(i + 1)?.key?.startsWith("d:") != false
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1348,11 +1494,12 @@ fun SettingsList(
             ) { e.content() }
         }
     }
+    val row = @Composable { i: Int -> rowOf(shown, i) }
 
     val searchField = @Composable {
         TextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = { ownQuery = it },
             singleLine = true,
             placeholder = { Text("Search settings") },
             leadingIcon = { Icon(SearchIcon, null) },
@@ -1370,6 +1517,21 @@ fun SettingsList(
         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Text("No settings found") }
     }
 
+    previewGroup?.let { group ->
+        // The sample at true size on top, the group's own options under it: each change shows
+        // at once. Built here, in the list's composition, so the rows see the live settings.
+        val rows = all.dropWhile { it.key != group }.drop(1).takeWhile { !it.key.startsWith("d:sub-") && !it.key.startsWith("h:") }
+        ModalBottomSheet(
+            onDismissRequest = { previewGroup = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            AppearancePreview(APPEARANCE_PREVIEWS.getValue(group))
+            HorizontalDivider(color = cs.outlineVariant)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp)) {
+                rows.indices.forEach { rowOf(rows, it) }
+            }
+        }
+    }
     if (embedded) {
         Column(modifier) {
             if (section == null) searchField()
@@ -1377,8 +1539,8 @@ fun SettingsList(
             if (q.isNotEmpty() && shown.isEmpty()) noResults()
         }
     } else {
-        LazyColumn(modifier.fillMaxSize(), contentPadding = contentPadding) {
-            if (section == null) item(key = "search") { searchField() }
+        LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = contentPadding) {
+            if (section == null && barSearch == null) item(key = "search") { searchField() }
             items(shown.size, key = { shown[it].key }) { row(it) }
             if (q.isNotEmpty() && shown.isEmpty()) item(key = "none") { noResults() }
             item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
@@ -1635,18 +1797,12 @@ private suspend fun checkUpdatesNow() {
         AlertDialog(
             onDismissRequest = { done(false) },
             title = { Text("Update available — v${info.version}") },
-            text = { Text("A newer version is available on GitHub.") },
+            text = { UpdateNoticeText("A newer version is available on GitHub.", info.notes) },
             dismissButton = { TextButton(onClick = { done(false) }) { Text("Later") } },
-            confirmButton = { Button(onClick = { done(true) }) { Text("Download") } },
+            confirmButton = { Button(onClick = { done(true) }) { Text(updateButtonLabel()) } },
         )
     } == true
-    if (download) {
-        runCatching {
-            nav.context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl ?: info.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
+    if (download) getUpdate(nav.context, info)
 }
 
 private const val BACKUP_FOLDER = "backupFolderUri"
@@ -1788,3 +1944,12 @@ private fun TextScaleRow(label: String, value: Double, onChange: (Double) -> Uni
         Slider(state = state, onValueChange = { onChange((it * 20).roundToInt() / 20.0) })
     }
 }
+
+/** Appearance's groups that have a Preview, and what it shows for each (#288). */
+private val APPEARANCE_PREVIEWS = mapOf(
+    "d:sub-layout" to PreviewKind.POST,
+    "d:sub-colour" to PreviewKind.POST,
+    "d:sub-text" to PreviewKind.POST,
+    "d:sub-comments" to PreviewKind.COMMENTS,
+    "d:sub-chips" to PreviewKind.CHIPS,
+)

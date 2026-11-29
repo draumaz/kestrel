@@ -16,6 +16,7 @@ import xyz.draumaz.kestrel.core.obj
 import xyz.draumaz.kestrel.core.redditPostRoute
 import xyz.draumaz.kestrel.core.resolveShareLink
 import xyz.draumaz.kestrel.core.str
+import xyz.draumaz.kestrel.core.int
 import xyz.draumaz.kestrel.feature.post.CommentTree
 import xyz.draumaz.kestrel.model.Comment
 import xyz.draumaz.kestrel.model.Flair
@@ -25,7 +26,7 @@ import xyz.draumaz.kestrel.model.Multireddit
 import xyz.draumaz.kestrel.model.Post
 import xyz.draumaz.kestrel.model.RedditUser
 import xyz.draumaz.kestrel.model.Subreddit
-import xyz.draumaz.kestrel.core.int
+import xyz.draumaz.kestrel.model.SubredditIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -566,6 +567,10 @@ class RedditRepository(val client: RedditClient) {
             for (c in data["children"].arr() ?: emptyList()) c["data"]?.let { result.add(Subreddit.fromData(it)) }
             after = data["after"].str() ?: break
         }
+        // Icons for Reddit Home cards of communities no post has shown yet, as the website
+        // sign-in's posts give them (without the query); a post's own URL wins.
+        val web = client.isWebMode()
+        for (s in result) SubredditIcons.remember(s.name, if (web) s.iconUrl?.substringBefore("?") else s.iconUrl, overwrite = false)
         result.sortWith(compareBy<Subreddit> { !it.userHasFavorited }.thenBy { it.name.lowercase() })
         subsCache = result
         subsCacheAt = System.currentTimeMillis()
@@ -624,13 +629,7 @@ class RedditRepository(val client: RedditClient) {
      */
     suspend fun getUserIcons(ids: List<String>): Map<String, String> {
         val json = client.get("/api/user_data_by_account_ids", linkedMapOf("ids" to ids.joinToString(",")))
-        val out = HashMap<String, String>()
-        json.obj()?.values?.forEach { u ->
-            val name = u["name"].str() ?: return@forEach
-            val img = u["profile_img"].str()?.replace("&amp;", "&")?.takeIf { it.startsWith("http") } ?: return@forEach
-            out[name.lowercase()] = img
-        }
-        return out
+        return parseUserIcons(json)
     }
 
     /**
@@ -897,21 +896,36 @@ class RedditRepository(val client: RedditClient) {
      * (= media_id, needed for galleries and richtext images).
      */
     suspend fun uploadMediaAsset(bytes: ByteArray, filename: String, mimeType: String): MediaAsset {
-        val lease = client.post("/api/media/asset.json", mapOf("filepath" to filename, "mimetype" to mimeType))
-        val args = lease["args"]
+        // Images lease under their real format, without a filepath (#296, see MediaUpload).
+        var data = bytes
+        var type = if (mimeType.startsWith("video/")) mimeType else MediaUpload.imageMimeType(bytes, mimeType)
+        // Reddit takes no HEIC: it goes up as a JPEG.
+        if (type == "image/heic") {
+            data = withContext(Dispatchers.Default) {
+                val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw Exception("Couldn't read the image.")
+                java.io.ByteArrayOutputStream()
+                    .also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                    .toByteArray()
+            }
+            type = "image/jpeg"
+        }
+        val name = MediaUpload.fileName(filename, type)
+        val lease = client.post("/api/media/asset.json", MediaUpload.leaseParams(name, type))
+        val args = MediaUpload.uploadForm(lease)
         val action = args["action"].str() ?: throw Exception("Could not get an upload lease.")
-        val assetId = lease["asset"]["asset_id"].str() ?: ""
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
         for (f in args["fields"].arr() ?: emptyList()) {
-            val name = f["name"].str() ?: continue
-            form.addFormDataPart(name, (f["value"] as? JsonPrimitive)?.content ?: "")
+            val field = f["name"].str() ?: continue
+            form.addFormDataPart(field, (f["value"] as? JsonPrimitive)?.content ?: "")
         }
-        form.addFormDataPart("file", filename, bytes.toRequestBody())
+        form.addFormDataPart("file", name, data.toRequestBody())
         val uploadUrl = if (action.startsWith("http")) action else "https:$action"
         val xml = Http.client.await(Request.Builder().url(uploadUrl).post(form.build()).build())
             .use { withContext(Dispatchers.IO) { it.body.string() } }
-        val location = Regex("<Location>(.*?)</Location>").find(xml)?.groupValues?.get(1)?.replace("&amp;", "&")
-            ?: throw Exception("Upload failed (no location).")
+        val location = MediaUpload.xmlTag(xml, "Location") ?: throw Exception("Upload failed (no location).")
+        // An image lease can come without its asset: the uploaded file's key is its media id.
+        val assetId = lease["asset"]["asset_id"].str() ?: MediaUpload.xmlTag(xml, "Key") ?: ""
         return MediaAsset(location, assetId)
     }
 
@@ -1164,4 +1178,15 @@ class RedditRepository(val client: RedditClient) {
             return data
         }
     }
+}
+
+/** [RedditRepository.getUserIcons]' answer: lowercased name → picture; none for a user without one. */
+internal fun parseUserIcons(json: JsonElement?): Map<String, String> {
+    val out = HashMap<String, String>()
+    json.obj()?.values?.forEach { u ->
+        val name = u["name"].str() ?: return@forEach
+        val img = u["profile_img"].str()?.replace("&amp;", "&")?.takeIf { it.startsWith("http") } ?: return@forEach
+        out[name.lowercase()] = img
+    }
+    return out
 }

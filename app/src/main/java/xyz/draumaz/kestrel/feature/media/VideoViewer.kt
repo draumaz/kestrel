@@ -1,5 +1,16 @@
 package xyz.draumaz.kestrel.feature.media
 
+import android.net.Uri
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -17,7 +28,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -170,6 +180,16 @@ private fun fmt(ms: Long): String {
 }
 
 /** Full-screen video player, with sound unless Settings → Open videos muted. */
+private const val MAX_VIDEO_ZOOM = 5f
+private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/** Keeps a zoomed video covering the screen: it pans at most to its edges. */
+internal fun clampPan(pan: Offset, zoom: Float, width: Float, height: Float): Offset {
+    val maxX = width * (zoom - 1f) / 2f
+    val maxY = height * (zoom - 1f) / 2f
+    return Offset(pan.x.coerceIn(-maxX, maxX), pan.y.coerceIn(-maxY, maxY))
+}
+
 @Composable
 internal fun VideoViewer(route: MediaViewer.Video) {
     ImmersiveMode()
@@ -190,6 +210,9 @@ internal fun VideoViewer(route: MediaViewer.Video) {
         player.volume = if (muted) 0f else 1f
         player.setAudioAttributes(player.audioAttributes, !muted)
     }
+    // Playback speed (#260): each video starts at 1×.
+    var speed by remember { mutableFloatStateOf(1f) }
+    var speedMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
@@ -268,9 +291,10 @@ internal fun VideoViewer(route: MediaViewer.Video) {
             delay(200)
         }
     }
-    // Only auto-hide while playing; keep controls up when paused.
-    LaunchedEffect(controls, playing, hideTick) {
-        if (controls && playing) {
+    // Only auto-hide while playing; keep controls up when paused, and while the speed
+    // menu is open (it goes with them).
+    LaunchedEffect(controls, playing, hideTick, speedMenu) {
+        if (controls && playing && !speedMenu) {
             delay(3000)
             controls = false
         }
@@ -310,12 +334,44 @@ internal fun VideoViewer(route: MediaViewer.Video) {
             }
         } else {
             // Tapping the video only toggles the overlay — it never changes play state.
+            // Pinch zooms, one finger pans while zoomed, a double tap zooms in or back out.
+            var zoom by remember { mutableFloatStateOf(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clickable(remember { MutableInteractionSource() }, null) {
-                        controls = !controls
-                        if (controls) hideTick++
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                controls = !controls
+                                if (controls) hideTick++
+                            },
+                            onDoubleTap = { at ->
+                                if (zoom > 1f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    zoom = DOUBLE_TAP_ZOOM
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    pan = clampPan((center - at) * (zoom - 1f), zoom, size.width.toFloat(), size.height.toFloat())
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                // One finger only pans once zoomed in, so it doesn't take over other drags.
+                                if (event.changes.size > 1 || zoom > 1f) {
+                                    zoom = (zoom * event.calculateZoom()).coerceIn(1f, MAX_VIDEO_ZOOM)
+                                    pan = if (zoom <= 1f) Offset.Zero
+                                    else clampPan(pan + event.calculatePan(), zoom, size.width.toFloat(), size.height.toFloat())
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -323,6 +379,12 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                     factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } },
                     onRelease = { player.clearVideoTextureView(it) },
                     modifier = (if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize())
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
                         .alpha(if (ready) 1f else 0f),
                 )
             }
@@ -371,6 +433,12 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                         modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                     )
                     Text(fmt(duration), color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.width(4.dp))
+                    SpeedButton(speed, onOpenChange = { speedMenu = it }) {
+                        speed = it
+                        player.setPlaybackSpeed(it)
+                        hideTick++
+                    }
                     IconButton(onClick = {
                         muted = !muted
                         hideTick++
@@ -389,13 +457,58 @@ internal fun VideoViewer(route: MediaViewer.Video) {
             ViewerControls(
                 title = route.title,
                 sourceUrl = link,
-                // A direct mp4 for saving (an HLS playlist can't be saved).
-                downloadUrl = route.downloadUrl?.takeIf { ".m3u8" !in it },
+                // A direct mp4 for saving; an HLS playlist only when it's Reddit's own,
+                // whose mp4 the save finds from it (#261).
+                downloadUrl = route.downloadUrl?.takeIf { ".m3u8" !in it || Uri.parse(it).host == "v.redd.it" },
                 downloadIsVideo = true,
                 modifier = if (err == null) Modifier.alpha(controlsAlpha) else Modifier,
             )
         }
         EdgeBack()
+    }
+}
+
+/** The playback speeds a video can play at (#260), as Sync offers. */
+internal val VIDEO_SPEEDS = listOf(0.5f, 1f, 1.25f, 1.5f, 2f, 4f)
+
+/** "0.5×", "1×", "1.25×", "2×". */
+internal fun speedLabel(speed: Float): String =
+    (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')) + "×"
+
+/**
+ * The video's playback speed (#260): its label ("1×", "2×") in a small capsule that opens
+ * the speeds. Shared by the full-screen viewer and Browse media. [onOpenChange] lets the
+ * viewer keep its controls, and so the menu, up while it's open.
+ */
+@Composable
+internal fun SpeedButton(speed: Float, onOpenChange: (Boolean) -> Unit = {}, onPick: (Float) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(open) { onOpenChange(open) }
+    Box {
+        Text(
+            speedLabel(speed),
+            Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClickLabel = "Playback speed") { open = true }
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .semantics { contentDescription = "Playback speed ${speedLabel(speed)}" },
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            for (s in VIDEO_SPEEDS) {
+                DropdownMenuItem(
+                    text = { Text(speedLabel(s)) },
+                    trailingIcon = if (s == speed) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                    onClick = {
+                        open = false
+                        onPick(s)
+                    },
+                )
+            }
+        }
     }
 }
 
