@@ -233,6 +233,20 @@ class RedditRepository(val client: RedditClient) {
         after: String? = null,
         limit: Int = 25,
     ): Listing<Post> {
+        // Reddit removed r/all from its app and new site; in website-session mode
+        // fetch post ids from old.reddit.com HTML (which works for every sort,
+        // unlike old.reddit.com .json) and hydrate them via PostsByIds.
+        if (subreddit.equals("all", ignoreCase = true) && client.isWebMode()) {
+            var cursor = after
+            for (i in 0 until 5) {
+                val html = client.getOldRedditHtml(oldRedditFeedPath(subreddit!!, sort, time, cursor))
+                val ids = parse { oldRedditPostIds(html) }
+                val posts = getPostsByIds(ids)
+                cursor = ids.lastOrNull()
+                if (posts.isNotEmpty() || cursor == null) return Listing(posts, cursor)
+            }
+            return Listing(emptyList(), null)
+        }
         val base = if (subreddit == null) "" else "/r/$subreddit"
         return orGql({
             val res = client.getResult("$base/${sort.path}", postsQuery(sort, time, after, limit))

@@ -39,7 +39,6 @@ internal const val GQL_OPT_IN_QUARANTINED = "48f2a98b4df9e6ebb67451c25b35be3f6bd
 internal const val GQL_OPT_IN_GATED = "2f5d960d89de68ea1ce9fcac9cbacfd1161c78e990c8bf79668cf03555bd5678"
 internal const val GQL_HOME_FEED = "03d0ec0f2674005fe6c9777f952bd063ea2236527794344d4579fec8a669bea0"
 internal const val GQL_POPULAR_FEED = "effee8db2d66287bea4e08a3ccf3a5fcb2db245c363be6fe50a3ba01e9962a24"
-internal const val GQL_ALL_FEED = "dea8ebf08bd9127a580fd664b9c312e590a195690f5c04c32d60b9370d876fb0"
 internal const val GQL_SUBREDDIT_FEED = "45faffc9969af3d623a079e279c9d9a535b6f877809426a9a8ed203f046a23f0"
 
 /** SubredditInfoByName's variables, as Reddit's app sends them. */
@@ -125,13 +124,14 @@ private val gqlTime = DateTimeFormatterBuilder()
 /**
  * getPosts' feed as Reddit's app loads it ([subreddit] null: the frontpage):
  * operation, hash and variables, or null for a feed the app has no
- * equivalent of (combined subreddits, a+b).
+ * equivalent of (r/all, which Reddit dropped and loads via old.reddit.com,
+ * and combined subreddits like a+b).
  */
 internal fun gqlFeedQuery(subreddit: String?, sort: PostSort, time: TopTime, after: String?): Triple<String, String, JsonObject>? {
     val (operation, hash) = when {
         subreddit == null -> "HomeFeedSdui" to GQL_HOME_FEED
         subreddit.equals("popular", ignoreCase = true) -> "PopularFeedSdui" to GQL_POPULAR_FEED
-        subreddit.equals("all", ignoreCase = true) -> "AllFeedSdui" to GQL_ALL_FEED
+        subreddit.equals("all", ignoreCase = true) -> return null
         '+' in subreddit -> return null
         else -> "SubredditFeedSdui" to GQL_SUBREDDIT_FEED
     }
@@ -144,6 +144,35 @@ internal fun gqlFeedQuery(subreddit: String?, sort: PostSort, time: TopTime, aft
         if (after != null) put("after", Base64.getEncoder().encodeToString(after.toByteArray()))
     })
 }
+
+private val OLD_REDDIT_THING = Regex("""<div\b[^>]*\bclass="[^"]*\bthing\b[^"]*"[^>]*>""")
+private val OLD_REDDIT_FULLNAME = Regex("""data-fullname="(t3_\w+)"""")
+
+/**
+ * The path on old.reddit.com for a feed page that Reddit's app and new site
+ * no longer serve (r/all). Old Reddit has no "best" sort on r/all, so BEST
+ * maps to hot.
+ */
+internal fun oldRedditFeedPath(subreddit: String, sort: PostSort, time: TopTime, after: String?): String {
+    val sortPath = if (sort == PostSort.BEST) "hot" else sort.path
+    val params = buildList {
+        if (sort.needsTime) add("t=${time.param}")
+        if (after != null) add("after=$after")
+    }
+    val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+    return "/r/${subreddit.lowercase()}/$sortPath/$query"
+}
+
+/**
+ * The post ids (t3_…) on one page of an old Reddit HTML listing, leaving out
+ * promoted/ad entries.
+ */
+internal fun oldRedditPostIds(html: String): List<String> =
+    OLD_REDDIT_THING.findAll(html).mapNotNull { match ->
+        val tag = match.value
+        if (tag.contains("""data-promoted="true"""")) return@mapNotNull null
+        OLD_REDDIT_FULLNAME.find(tag)?.groupValues?.get(1)
+    }.distinct().toList()
 
 /**
  * The post ids (t3_…) on a page of a feed. The feed itself is server-driven

@@ -211,6 +211,36 @@ class RedditClient(
         return json["data"].obj() ?: throw RedditApiException(status, message = json["errors"][0]["message"].str())
     }
 
+    /**
+     * Fetches an HTML page from old.reddit.com with the website session's
+     * cookies, for feeds Reddit dropped from its app and new site (r/all).
+     */
+    suspend fun getOldRedditHtml(path: String): String {
+        ensureConfig()
+        webCookie?.let { if (needsNewToken(it)) refreshWebToken() }
+        val url = "https://old.reddit.com$path"
+        suspend fun send(): Triple<Int, String, String> {
+            val req = Request.Builder().url(url)
+                .header("User-Agent", RedditConstants.WEB_USER_AGENT)
+                .apply { webCookie?.let { header("cookie", it) } }
+                .build()
+            http.await(req).use { res ->
+                return Triple(res.code, res.request.url.toString(), withContext(Dispatchers.IO) { res.body.string() })
+            }
+        }
+        var (status, finalUrl, body) = send()
+        if ((status == 401 || status == 403 || finalUrl.contains("/login")) && refreshWebToken(rejected = true)) {
+            send().let { status = it.first; finalUrl = it.second; body = it.third }
+        }
+        if (finalUrl.contains("/login")) {
+            throw RedditApiException(401, message = "Sign in again to load this feed.")
+        }
+        if (status >= 400) {
+            throw RedditApiException(status, message = "Old Reddit returned HTTP $status")
+        }
+        return body
+    }
+
     private fun buildUrl(path: String, isGet: Boolean, query: Map<String, Any?>): String {
         val url = reqUrl(path, isGet).toHttpUrl().newBuilder()
         for ((k, v) in query) if (v != null) url.addQueryParameter(k, v.toString())

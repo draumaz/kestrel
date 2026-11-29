@@ -136,12 +136,29 @@ class GqlSearchTest {
     fun `each feed picks its query`() {
         assertEquals("HomeFeedSdui", gqlFeedQuery(null, PostSort.BEST, TopTime.DAY, null)!!.first)
         assertEquals("PopularFeedSdui", gqlFeedQuery("popular", PostSort.HOT, TopTime.DAY, null)!!.first)
-        assertEquals("AllFeedSdui", gqlFeedQuery("All", PostSort.RISING, TopTime.DAY, null)!!.first)
+        assertNull(gqlFeedQuery("All", PostSort.RISING, TopTime.DAY, null))
         val home = gqlFeedQuery(null, PostSort.NEWEST, TopTime.DAY, null)!!.third
         assertEquals("NEW", home["sort"].str())
         assertNull(home["time"])
         assertNull(home["after"])
         assertNull(gqlFeedQuery("pics+news", PostSort.HOT, TopTime.DAY, null))
+    }
+
+    @Test
+    fun `old Reddit r-all paths and post ids`() {
+        assertEquals("/r/all/hot/", oldRedditFeedPath("All", PostSort.BEST, TopTime.DAY, null))
+        assertEquals("/r/all/new/?after=t3_abc", oldRedditFeedPath("all", PostSort.NEWEST, TopTime.DAY, "t3_abc"))
+        assertEquals("/r/all/top/?t=week", oldRedditFeedPath("all", PostSort.TOP, TopTime.WEEK, null))
+        assertEquals("/r/all/top/?t=day&after=t3_xyz", oldRedditFeedPath("all", PostSort.TOP, TopTime.DAY, "t3_xyz"))
+
+        val html = """
+            <div class=" thing id-t3_first odd link " data-fullname="t3_first" data-promoted="false"></div>
+            <div class=" thing id-t3_ad promotedlink " data-fullname="t3_ad" data-promoted="true"></div>
+            <div class=" thing id-t3_first duplicate " data-fullname="t3_first"></div>
+            <div class=" thing id-t1_comment " data-fullname="t1_comment"></div>
+            <div class="thing id-t3_second even link" data-fullname="t3_second"></div>
+        """.trimIndent()
+        assertEquals(listOf("t3_first", "t3_second"), oldRedditPostIds(html))
     }
 
     @Test
