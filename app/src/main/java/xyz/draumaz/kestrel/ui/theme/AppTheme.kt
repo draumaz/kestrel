@@ -48,7 +48,8 @@ import xyz.draumaz.kestrel.settings.AppFont
 import xyz.draumaz.kestrel.settings.Settings
 import xyz.draumaz.kestrel.settings.ThemeMode
 import com.materialkolor.hct.Hct
-import com.materialkolor.scheme.DynamicScheme
+import com.materialkolor.dynamiccolor.ColorSpec
+import com.materialkolor.dynamiccolor.DynamicScheme
 import com.materialkolor.scheme.SchemeTonalSpot
 
 /** Upvote / downvote accent colors, brightness-correct. */
@@ -115,14 +116,16 @@ object AppTheme {
     /** Flutter's ColorScheme.fromSeed (Material's tonal-spot scheme), or another of Material's palette styles (#114). */
     fun fromSeed(seed: Color, dark: Boolean, style: PaletteStyle = PaletteStyle.TONAL_SPOT): ColorScheme {
         val hct = Hct.fromInt(seed.toArgbInt())
+        // materialkolor 6 defaults to SPEC_2025; keep 2021 so palettes match Flutter's fromSeed.
+        val spec = ColorSpec.SpecVersion.SPEC_2021
         val s: DynamicScheme = when (style) {
-            PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(hct, dark, 0.0)
-            PaletteStyle.EXPRESSIVE -> SchemeExpressive(hct, dark, 0.0)
-            PaletteStyle.VIBRANT -> SchemeVibrant(hct, dark, 0.0)
-            PaletteStyle.FRUIT_SALAD -> SchemeFruitSalad(hct, dark, 0.0)
-            PaletteStyle.RAINBOW -> SchemeRainbow(hct, dark, 0.0)
-            PaletteStyle.NEUTRAL -> SchemeNeutral(hct, dark, 0.0)
-            PaletteStyle.MONOCHROME -> SchemeMonochrome(hct, dark, 0.0)
+            PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(hct, dark, 0.0, spec)
+            PaletteStyle.EXPRESSIVE -> SchemeExpressive(hct, dark, 0.0, spec)
+            PaletteStyle.VIBRANT -> SchemeVibrant(hct, dark, 0.0, spec)
+            PaletteStyle.FRUIT_SALAD -> SchemeFruitSalad(hct, dark, 0.0, spec)
+            PaletteStyle.RAINBOW -> SchemeRainbow(hct, dark, 0.0, spec)
+            PaletteStyle.NEUTRAL -> SchemeNeutral(hct, dark, 0.0, spec)
+            PaletteStyle.MONOCHROME -> SchemeMonochrome(hct, dark, 0.0, spec)
         }
         fun c(argb: Int) = Color(argb)
         val base = if (dark) darkColorScheme() else lightColorScheme()
