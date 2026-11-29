@@ -6,10 +6,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Release signing: key.properties + the .jks at the repo root (both gitignored).
+// Release signing: keystore.properties (or the older key.properties) at the repo root, gitignored.
 val keystoreProperties = Properties().apply {
-    val f = rootProject.file("key.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    val f = listOf("keystore.properties", "key.properties").map(rootProject::file).firstOrNull { it.exists() }
+    f?.inputStream()?.use { load(it) }
 }
 
 android {
