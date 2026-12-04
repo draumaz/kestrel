@@ -6,6 +6,7 @@ import xyz.draumaz.kestrel.feature.feed.HidingTopBar
 import xyz.draumaz.kestrel.feature.feed.rememberHidingBar
 import xyz.draumaz.kestrel.feature.feed.rememberSizedRequest
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ButtonDefaults
 import xyz.draumaz.kestrel.feature.feed.calmSegmentShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.ripple
@@ -736,6 +737,7 @@ private fun LazyListScope.communityCarousel(key: String, title: String, subs: Li
  * A community card (#161): the community's banner (#162; a tint when it has none) with
  * its picture over it, its name and members, and Join (not when signed out).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CommunityCard(sub: Subreddit, onOpen: (Subreddit) -> Unit, onJoin: ((Subreddit) -> Unit)?, modifier: Modifier, textModifier: Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -758,7 +760,8 @@ private fun CommunityCard(sub: Subreddit, onOpen: (Subreddit) -> Unit, onJoin: (
                 Text("${compactNumber(sub.subscribers)} members", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1)
                 if (onJoin != null) {
                     Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(onClick = { onJoin(sub) }, Modifier.height(40.dp)) { Text("Join") }
+                    // M3 Expressive's button shapes: it squares off a little while pressed (#361).
+                    FilledTonalButton(onClick = { onJoin(sub) }, modifier = Modifier.height(40.dp), shapes = ButtonDefaults.shapes()) { Text("Join") }
                 }
             }
         }

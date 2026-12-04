@@ -254,10 +254,9 @@ class RedditNotifications(private val c: AppContainer) : UserScoped {
         val firstLook = seen.isEmpty()
         val out = items.map { n -> n.copy(unread = n.id !in opened && ((!firstLook && n.id !in seen) || n.clicked == false)) }
         remember(SEEN, items.map { it.id })
-        // Opened on Reddit (its app, the site): the matching reply or mention
-        // reads as read in Kestrel's Inbox too. Free: the list is already read.
-        val openedThere = items.filter { it.clicked == true }.mapNotNull { it.link?.let(::commentIdOf) }
-        if (openedThere.isNotEmpty()) c.inbox.markReadFromReddit(openedThere)
+        // Not passed on to Kestrel's Inbox: Reddit's clicked flag reads true even for
+        // replies never opened (it marked a new one read), and replies on a busy
+        // thread often get no notification at all.
         return out
     }
 

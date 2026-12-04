@@ -53,6 +53,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
 import xyz.draumaz.kestrel.app
+import xyz.draumaz.kestrel.core.Analytics
+import androidx.media3.common.PlaybackException
 import xyz.draumaz.kestrel.settings.Settings
 import xyz.draumaz.kestrel.settings.autoplayAllowed
 import xyz.draumaz.kestrel.settings.autoplayMode
@@ -120,6 +122,8 @@ class InlineVideoPool(private val context: Context) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 64
     }
     private var activeUrl: String? = null
+    // The address actually playing: a fallback of [activeUrl]'s when Reddit refused it (#371).
+    private var activeSrc: String? = null
     private var foreground = true
 
     /** A full-screen viewer is open over the feed (it stays composed beneath). */
@@ -176,6 +180,13 @@ class InlineVideoPool(private val context: Context) {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) _ready.value = true
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Analytics.mediaError(p.currentMediaItem?.localConfiguration?.uri?.host, "video")
+                // Reddit refused this address (#371): its next one for the same video.
+                val url = activeUrl ?: return
+                VideoFallbacks.next(url, activeSrc ?: url)?.let { start(p, it, url) }
             }
         })
         player = p
@@ -267,6 +278,7 @@ class InlineVideoPool(private val context: Context) {
     }
 
     private fun start(pl: ExoPlayer, src: String, url: String) {
+        activeSrc = src
         pl.setMediaItem(mediaItemFor(src), positions[url] ?: 0L)
         pl.prepare()
         pl.playWhenReady = foreground && !covered
@@ -280,7 +292,7 @@ class InlineVideoPool(private val context: Context) {
  * viewport). Respects Settings › autoplay media.
  */
 @Composable
-internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier, poster: String?, page: String?) {
+internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier, poster: String?, page: String?, silent: Boolean = false) {
     val settings by remember { app.settings.state }.collectAsStateWithLifecycle()
     val covered = LocalMediaCovered.current
     val canPlay = autoplayNow(settings) && !covered
@@ -340,8 +352,8 @@ internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifie
                 // White, as in the full-screen player (#272).
                 Loading(Modifier.align(Alignment.Center).size(40.dp), color = Color.White)
             }
-            // Mute / unmute toggle.
-            if (ready) {
+            // Mute / unmute toggle; a GIF has no sound to turn on.
+            if (ready && !silent) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)

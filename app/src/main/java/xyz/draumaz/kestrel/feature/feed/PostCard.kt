@@ -95,6 +95,8 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ripple
+import xyz.draumaz.kestrel.ui.PRESSED_CORNER
+import xyz.draumaz.kestrel.ui.pressMorphShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -134,6 +136,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.AsyncImage
 import xyz.draumaz.kestrel.app
@@ -143,7 +146,10 @@ import xyz.draumaz.kestrel.core.redditPostRoute
 import xyz.draumaz.kestrel.core.timeAgo
 import xyz.draumaz.kestrel.feature.foryou.showTuneSheet
 import xyz.draumaz.kestrel.feature.media.GalleryCarousel
+import xyz.draumaz.kestrel.feature.media.mediaSource
+import xyz.draumaz.kestrel.feature.media.previewAspect
 import xyz.draumaz.kestrel.feature.media.InlineVideo
+import xyz.draumaz.kestrel.feature.media.playsInline
 import xyz.draumaz.kestrel.feature.media.NsfwBlur
 import xyz.draumaz.kestrel.feature.media.postVideoUrl
 import xyz.draumaz.kestrel.feature.media.autoplayNow
@@ -157,6 +163,7 @@ import xyz.draumaz.kestrel.nav.AppNavigator
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.settings.PostDisplay
 import xyz.draumaz.kestrel.settings.Settings
+import xyz.draumaz.kestrel.ui.theme.postTitleWeight
 import xyz.draumaz.kestrel.settings.SwipeAction
 import xyz.draumaz.kestrel.state.PostOverride
 import xyz.draumaz.kestrel.state.PostOverrides
@@ -225,15 +232,23 @@ internal class PostActions(val post: Post, val nav: AppNavigator) {
         // Viewing media is engagement too (slightly stronger than a plain open).
         if (p.type != PostType.SELF) app.forYou.learner.viewMedia(p)
         when (p.type) {
-            PostType.IMAGE -> nav.openImage(p.previewUrl ?: p.url, title = p.title)
-            // Play reddit's mp4 variant (small, loops); else the animated .gif.
+            // It grows out of the card's picture (#319), showing the card's copy until it's in.
+            PostType.IMAGE -> nav.openImage(
+                p.previewUrl ?: p.url, title = p.title,
+                thumb = cardImg(p, app.settings.value) ?: p.thumbnailUrl, source = p.id, aspect = previewAspect(p),
+            )
+            // Play reddit's mp4 variant (small, loops); else the animated .gif. Either grows
+            // out of the card's clip or still too (#326).
             PostType.GIF -> if (p.gifMp4Url != null) {
-                nav.openVideo(p.gifMp4Url, title = p.title, downloadUrl = p.gifMp4Url, externalUrl = p.url, gif = true)
+                nav.openVideo(
+                    p.gifMp4Url, title = p.title, downloadUrl = p.gifMp4Url, externalUrl = p.url, gif = true,
+                    source = p.id, aspect = previewAspect(p), thumb = cardImg(p, app.settings.value),
+                )
             } else {
-                nav.openImage(p.url, title = p.title)
+                nav.openImage(p.url, title = p.title, source = p.id, aspect = previewAspect(p))
             }
-            PostType.GALLERY -> nav.openGallery(p.gallery, title = p.title)
-            PostType.VIDEO -> nav.openPostVideo(p)
+            PostType.GALLERY -> nav.openGallery(p.gallery, title = p.title, source = p.id)
+            PostType.VIDEO -> nav.openPostVideo(p, thumb = cardImg(p, app.settings.value))
             // A link to a Reddit post (e.g. a crosspost whose original didn't load) opens in Kestrel.
             // A share link (Post.shareLink) whose original didn't load is resolved on tap.
             PostType.LINK -> if (p.shareLink) nav.openLink(p.url) else redditPostRoute(p.url)?.let(nav::push) ?: nav.openInBrowser(p.url)
@@ -514,9 +529,9 @@ private fun LargeCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow:
             ScaledText(TextKind.TITLE) { Text(
                 p.title,
                 Modifier.readDim(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, lineHeight = TitleLineHeight),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
             ) }
-            ArrivingFlair(p) {
+            ArrivingFlair(p, s) {
                 Spacer(Modifier.height(8.dp))
                 Flair(it)
             }
@@ -555,9 +570,9 @@ private fun CardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow:
             ScaledText(TextKind.TITLE) { Text(
                 p.title,
                 Modifier.readDim(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, lineHeight = TitleLineHeight),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
             ) }
-            ArrivingFlair(p) {
+            ArrivingFlair(p, s) {
                 Spacer(Modifier.height(8.dp))
                 Flair(it)
             }
@@ -589,28 +604,34 @@ private fun MiniCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: 
         Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 6.dp, bottom = 4.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(8.dp))
+            // Settings › Thumbnail on the left (#389): the picture leads, the buttons slim down.
+            val left = s.miniThumbLeft && p.type != PostType.SELF
             Row {
+                if (left) {
+                    Thumb(p, a, s, 72.dp)
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     ScaledText(TextKind.TITLE) { Text(
                         p.title,
                         Modifier.readDim(),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, lineHeight = TitleLineHeight),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
                     ) }
-                    ArrivingFlair(p) {
+                    ArrivingFlair(p, s) {
                         Spacer(Modifier.height(6.dp))
                         Flair(it)
                     }
                     CrosspostLine(p)
                     ReminderLine(p)
                 }
-                if (p.type != PostType.SELF) {
+                if (p.type != PostType.SELF && !s.miniThumbLeft) {
                     Spacer(Modifier.width(12.dp))
                     Thumb(p, a, s, 88.dp)
                 }
             }
-            ActionsRow(p, a)
+            if (s.miniThumbLeft) SlimActionsRow(p, a) else ActionsRow(p, a)
         }
     }
 }
@@ -647,12 +668,13 @@ private fun BannerMedia(p: Post, a: PostActions, s: Settings, height: Dp) {
     }
     val url = feedImageUrl(p, s)
     // Inline autoplay for videos (when enabled and not NSFW-blurred).
-    if (p.type == PostType.VIDEO && !blur && autoplayNow(s) && !isExternalVideo(p)) {
+    if (playsInline(p) && !blur && autoplayNow(s)) {
         val vurl = postVideoUrl(p)
         if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
-            Box(Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(corner(16.dp)))) {
+            // The full-screen player grows out of the clip and back (#326).
+            Box(Modifier.padding(bottom = 4.dp).mediaSource(p.id, RoundedCornerShape(corner(16.dp))).clip(RoundedCornerShape(corner(16.dp)))) {
                 androidx.compose.runtime.key(p.id) {
-                    InlineVideo(vurl, height = height, onTap = a::openMedia, poster = url, page = p.url)
+                    InlineVideo(vurl, height = height, onTap = a::openMedia, poster = url, page = p.url, silent = p.type == PostType.GIF)
                 }
             }
             return
@@ -663,6 +685,7 @@ private fun BannerMedia(p: Post, a: PostActions, s: Settings, height: Dp) {
             Modifier
                 .fillMaxWidth()
                 .height(height)
+                .mediaSource(p.id, RoundedCornerShape(corner(16.dp)))
                 .clip(RoundedCornerShape(corner(16.dp)))
                 .background(cs.surfaceContainerHighest)
                 .clickable(onClick = a::openMedia),
@@ -688,6 +711,7 @@ private fun Thumb(p: Post, a: PostActions, s: Settings, size: Dp) {
     Box(
         Modifier
             .size(size)
+            .mediaSource(p.id.takeIf { !blur }, RoundedCornerShape(corner(14.dp)))
             .clip(RoundedCornerShape(corner(14.dp)))
             .background(cs.surfaceContainerHighest)
             // The thumbnail opens the media full screen, as tapping media does on the
@@ -725,19 +749,22 @@ private fun Thumb(p: Post, a: PostActions, s: Settings, size: Dp) {
 private fun Header(p: Post, a: PostActions, s: Settings) {
     val cs = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            LetterAvatar(
-                p.subreddit,
-                imageUrl = p.subredditIcon.takeIf { s.subredditIcons },
-                size = 28.dp,
-                container = cs.secondaryContainer,
-                content = cs.onSecondaryContainer,
-                fontSize = 13.sp,
-                modifier = Modifier.clickable(onClick = a::openSubreddit),
-            )
-            if (s.postAvatars) PosterBadge(p, 13.dp, cs.surfaceContainerLow, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+        // Settings › Subreddit icons › Hidden (#343): no circle, the name starts the line.
+        if (!s.subredditIconsHidden) {
+            Box {
+                LetterAvatar(
+                    p.subreddit,
+                    imageUrl = p.subredditIcon.takeIf { s.subredditIcons },
+                    size = 28.dp,
+                    container = cs.secondaryContainer,
+                    content = cs.onSecondaryContainer,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable(onClick = a::openSubreddit),
+                )
+                if (s.postAvatars) PosterBadge(p, 13.dp, cs.surfaceContainerLow, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+            }
+            Spacer(Modifier.width(10.dp))
         }
-        Spacer(Modifier.width(10.dp))
         // Tapping the "u/author" part of the header opens their profile; the
         // rest opens the subreddit.
         val text = remember(p.id, cs, s.subredditPrefix) {
@@ -961,12 +988,13 @@ private fun MediaPreview(p: Post, a: PostActions, s: Settings, radius: Dp = 16.d
     val aspect = if (w != null && h != null && h > 0) w.toFloat() / h else 16f / 9f
     // Inline autoplay for videos (when enabled and not NSFW-blurred), as in
     // the Cards and Calm layouts — Default only ever showed the poster.
-    if (p.type == PostType.VIDEO && !blurOf(p, s) && autoplayNow(s) && !isExternalVideo(p)) {
+    if (playsInline(p) && !blurOf(p, s) && autoplayNow(s)) {
         val vurl = postVideoUrl(p)
         if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
-            BoxWithConstraints(Modifier.padding(bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(corner(radius)))) {
+            // The full-screen player grows out of the clip and back (#326).
+            BoxWithConstraints(Modifier.padding(bottom = 4.dp).fillMaxWidth().mediaSource(p.id, RoundedCornerShape(corner(radius))).clip(RoundedCornerShape(corner(radius)))) {
                 androidx.compose.runtime.key(p.id) {
-                    InlineVideo(vurl, height = maxWidth / aspect.coerceIn(0.5f, 2.0f), onTap = a::openMedia, poster = url, page = p.url)
+                    InlineVideo(vurl, height = maxWidth / aspect.coerceIn(0.5f, 2.0f), onTap = a::openMedia, poster = url, page = p.url, silent = p.type == PostType.GIF)
                 }
             }
             return
@@ -977,6 +1005,7 @@ private fun MediaPreview(p: Post, a: PostActions, s: Settings, radius: Dp = 16.d
             .padding(bottom = 4.dp)
             .fillMaxWidth()
             .aspectRatio(aspect.coerceIn(0.5f, 2.0f))
+            .mediaSource(p.id, RoundedCornerShape(corner(radius)))
             .clip(RoundedCornerShape(corner(radius)))
             .background(cs.surfaceContainerHighest)
             .clickable(onClick = a::openMedia),
@@ -996,7 +1025,9 @@ private fun MediaPreview(p: Post, a: PostActions, s: Settings, radius: Dp = 16.d
  * in then. One there from the start just shows (no animation, no effect per card).
  */
 @Composable
-private fun ArrivingFlair(p: Post, content: @Composable (UserFlair) -> Unit) {
+private fun ArrivingFlair(p: Post, s: Settings, content: @Composable (UserFlair) -> Unit) {
+    // Settings › Post flair off (#359): none on the cards.
+    if (!s.postFlairs) return
     val flair = p.linkFlair
     val startedWithout = remember { flair == null }
     val alpha = remember { Animatable(if (startedWithout) 0f else 1f) }
@@ -1084,6 +1115,35 @@ private fun ActionsRow(p: Post, a: PostActions) {
     }
 }
 
+/** Mini cards with the thumbnail on the left (#389): [ActionsRow] in smaller buttons. */
+@Composable
+private fun SlimActionsRow(p: Post, a: PostActions) {
+    val cs = MaterialTheme.colorScheme
+    val live = rememberCalmLive(p)
+    val seen by rememberSeen(p.id)
+    Row(Modifier.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        VotePill(live.score, live.likes, onUp = { a.vote(1) }, onDown = { a.vote(-1) }, slim = true)
+        Spacer(Modifier.width(6.dp))
+        CountChip(Icons.Outlined.ModeComment, compactNumber(live.numComments), onClick = a::openDetail, slim = true)
+        Spacer(Modifier.weight(1f))
+        CalmGhost(
+            if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+            if (seen) "Mark as unread" else "Mark as read",
+            if (seen) cs.primary else cs.onSurfaceVariant,
+            { a.toggleRead(seen) },
+            size = 34.dp, iconSize = 18.dp,
+        )
+        CalmGhost(
+            if (live.saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+            if (live.saved) "Unsave" else "Save",
+            if (live.saved) cs.primary else cs.onSurfaceVariant,
+            a::toggleSave,
+            size = 34.dp, iconSize = 18.dp,
+        )
+        CalmGhost(Icons.Rounded.MoreVert, "More", cs.onSurfaceVariant, a::more, size = 34.dp, iconSize = 18.dp)
+    }
+}
+
 /**
  * "Read" toggle shown on every post card (left of Save). Marks the post as
  * read/unread in local history; read posts get a filled, accent check.
@@ -1103,46 +1163,52 @@ private fun ReadToggle(p: Post, a: PostActions) {
 
 /** Bloom "split" votes: a soft pill holding up / count / down. */
 @Composable
-fun VotePill(score: Int, likes: Boolean?, onUp: () -> Unit, onDown: () -> Unit, modifier: Modifier = Modifier) {
+fun VotePill(score: Int, likes: Boolean?, onUp: () -> Unit, onDown: () -> Unit, modifier: Modifier = Modifier, slim: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val votes = LocalVoteColors.current
     val up = likes == true
     val down = likes == false
     val countColor = if (up) votes.up else if (down) votes.down else cs.onSurfaceVariant
+    // Either arrow pressed squares the pill off a little (M3 Expressive's press morph, #361).
+    val press = remember { MutableInteractionSource() }
     Row(
-        modifier.background(cs.surfaceContainerHigh, CircleShape),
+        modifier.background(cs.surfaceContainerHigh, pressMorphShape(press, 20.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MiniButton(Icons.Rounded.ArrowUpward, if (up) votes.up else cs.onSurfaceVariant, "Upvote", onUp, on = up)
-        Text(compactNumber(score), fontWeight = FontWeight.Bold, color = countColor)
-        MiniButton(Icons.Rounded.ArrowDownward, if (down) votes.down else cs.onSurfaceVariant, "Downvote", onDown, on = down)
+        MiniButton(Icons.Rounded.ArrowUpward, if (up) votes.up else cs.onSurfaceVariant, "Upvote", onUp, on = up, interaction = press, slim = slim)
+        Text(compactNumber(score), fontWeight = FontWeight.Bold, color = countColor, fontSize = if (slim) 13.sp else TextUnit.Unspecified)
+        MiniButton(Icons.Rounded.ArrowDownward, if (down) votes.down else cs.onSurfaceVariant, "Downvote", onDown, on = down, interaction = press, slim = slim)
     }
 }
 
 @Composable
-private fun MiniButton(icon: ImageVector, tint: Color, label: String, onClick: () -> Unit, on: Boolean = false) {
+private fun MiniButton(icon: ImageVector, tint: Color, label: String, onClick: () -> Unit, on: Boolean = false, interaction: MutableInteractionSource, slim: Boolean = false) {
     // Flutter's VisualDensity.compact IconButton: a 40dp target, 20dp icon.
     // A toggle for screen readers ("Upvote, on").
     Box(
-        Modifier.size(40.dp).clip(CircleShape).toggleable(value = on, role = Role.Switch) { onClick() },
+        Modifier
+            .size(if (slim) 32.dp else 40.dp)
+            .clip(CircleShape)
+            .toggleable(value = on, interactionSource = interaction, indication = ripple(), role = Role.Switch) { onClick() },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(20.dp), tint = tint) }
+    ) { Icon(icon, label, Modifier.size(if (slim) 17.dp else 20.dp), tint = tint) }
 }
 
 @Composable
-private fun CountChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun CountChip(icon: ImageVector, label: String, onClick: () -> Unit, slim: Boolean = false) {
     val cs = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
     Row(
         Modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(pressMorphShape(press, 20.dp))
             .background(cs.surfaceContainerHighest)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clickable(interactionSource = press, indication = ripple(), onClick = onClick)
+            .padding(horizontal = if (slim) 10.dp else 12.dp, vertical = if (slim) 7.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (slim) 5.dp else 6.dp),
     ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-        Text(label, color = cs.onSurfaceVariant)
+        Icon(icon, null, Modifier.size(if (slim) 16.dp else 18.dp), tint = cs.onSurfaceVariant)
+        Text(label, color = cs.onSurfaceVariant, fontSize = if (slim) 13.sp else TextUnit.Unspecified)
     }
 }
 
@@ -1339,12 +1405,12 @@ private fun CalmBody(p: Post, a: PostActions, s: Settings, mediaShape: androidx.
         p.title,
         Modifier.padding(top = 10.dp).readDim(),
         fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.SemiBold),
         lineHeight = 1.3.em,
         letterSpacing = (-0.1).sp,
         color = cs.onSurface,
     ) }
-    ArrivingFlair(p) { CalmFlair(it, Modifier.padding(top = 8.dp)) }
+    ArrivingFlair(p, s) { CalmFlair(it, Modifier.padding(top = 8.dp)) }
     CrosspostLine(p)
     ReminderLine(p)
     if (mediaShape != null) CalmMedia(p, a, s, mediaShape)
@@ -1479,21 +1545,24 @@ private fun CalmHeader(p: Post, a: PostActions, s: Settings) {
             1 -> cs.secondaryContainer to cs.onSecondaryContainer
             else -> cs.tertiaryContainer to cs.onTertiaryContainer
         }
-        Box {
-            LetterAvatar(
-                p.subreddit,
-                imageUrl = p.subredditIcon.takeIf { s.subredditIcons },
-                size = 36.dp,
-                container = bg,
-                content = fg,
-                modifier = Modifier.clickable(onClick = a::openSubreddit),
-            )
-            if (s.postAvatars) {
-                val ring = if (LocalCalmOnCard.current) calmCardColor() else cs.surface
-                PosterBadge(p, 16.dp, ring, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+        // Settings › Subreddit icons › Hidden (#343): no circle, the name starts the line.
+        if (!s.subredditIconsHidden) {
+            Box {
+                LetterAvatar(
+                    p.subreddit,
+                    imageUrl = p.subredditIcon.takeIf { s.subredditIcons },
+                    size = 36.dp,
+                    container = bg,
+                    content = fg,
+                    modifier = Modifier.clickable(onClick = a::openSubreddit),
+                )
+                if (s.postAvatars) {
+                    val ring = if (LocalCalmOnCard.current) calmCardColor() else cs.surface
+                    PosterBadge(p, 16.dp, ring, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp))
+                }
             }
+            Spacer(Modifier.width(10.dp))
         }
-        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 subredditName(p.subredditPrefixed.ifEmpty { p.subreddit }, s.subredditPrefix),
@@ -1603,12 +1672,13 @@ private fun CalmMedia(p: Post, a: PostActions, s: Settings, shape: androidx.comp
         }
         val url = feedImageUrl(p, s)
         // Inline autoplay for videos (when enabled and not NSFW-blurred).
-        if (p.type == PostType.VIDEO && !blur && autoplayNow(s) && !isExternalVideo(p)) {
+        if (playsInline(p) && !blur && autoplayNow(s)) {
             val vurl = postVideoUrl(p)
             if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
-                Box(Modifier.clip(shape)) {
+                // The full-screen player grows out of the clip and back (#326).
+                Box(Modifier.mediaSource(p.id, shape).clip(shape)) {
                     androidx.compose.runtime.key(p.id) {
-                        InlineVideo(vurl, height = height, onTap = a::openMedia, poster = url, page = p.url)
+                        InlineVideo(vurl, height = height, onTap = a::openMedia, poster = url, page = p.url, silent = p.type == PostType.GIF)
                     }
                 }
                 return@BoxWithConstraints
@@ -1619,6 +1689,7 @@ private fun CalmMedia(p: Post, a: PostActions, s: Settings, shape: androidx.comp
                 Modifier
                     .fillMaxWidth()
                     .height(height)
+                    .mediaSource(p.id, shape)
                     .clip(shape)
                     .background(cs.surfaceContainerHighest)
                     .clickable(onClick = a::openMedia),
@@ -1773,7 +1844,8 @@ internal fun calmSegmentShape(start: Dp, end: Dp, full: Dp, on: Boolean, interac
     val pressed by interaction.collectIsPressedAsState()
     val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     fun corner(c: Dp) = when {
-        c == full -> full
+        // A round outer end squares off part way too while pressed (#361), as M3 Expressive's buttons.
+        c == full -> if (pressed) full * PRESSED_CORNER else full
         pressed -> 4.dp
         on -> full
         else -> c
@@ -1789,7 +1861,12 @@ internal fun onVoteColor(vote: Color): Color = if (vote.luminance() > 0.5f) Colo
 /** A borderless icon button (Calm's share / save). No pop when it turns on: it looked out of place (#244). */
 @Composable
 fun CalmGhost(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit, size: Dp = 36.dp, iconSize: Dp = 19.dp) {
-    Box(Modifier.size(size).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    // Its press highlight squares off a little while held (#361).
+    val press = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(size).clip(pressMorphShape(press, size / 2)).clickable(interactionSource = press, indication = ripple(), onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(icon, label, Modifier.size(iconSize), tint = tint)
     }
 }
@@ -1830,7 +1907,7 @@ private fun CompactCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glo
             Row {
                 Column(Modifier.weight(1f)) {
                     CompactTitle(p, FontWeight.Medium)
-                    ArrivingFlair(p) {
+                    ArrivingFlair(p, s) {
                         Spacer(Modifier.height(6.dp))
                         Flair(it)
                     }
@@ -1873,7 +1950,7 @@ private fun CompactCardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier
             PosterHeader(p, a, s)
             Spacer(Modifier.height(10.dp))
             CompactTitle(p, FontWeight.Normal)
-            ArrivingFlair(p) {
+            ArrivingFlair(p, s) {
                 Spacer(Modifier.height(6.dp))
                 Flair(it)
             }
@@ -1897,7 +1974,7 @@ private fun CompactTitle(p: Post, weight: FontWeight) {
         p.title,
         Modifier.readDim(),
         fontSize = 15.5.sp,
-        fontWeight = weight,
+        fontWeight = postTitleWeight(app.settings.value.postTitleWeight, weight),
         lineHeight = 1.35.em,
         color = MaterialTheme.colorScheme.onSurface,
     ) }

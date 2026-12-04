@@ -49,9 +49,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,10 +74,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import xyz.draumaz.kestrel.data.PostSort
 import xyz.draumaz.kestrel.data.TopTime
 import kotlin.math.roundToInt
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -209,16 +221,19 @@ fun UserProfileBody(
     val isSelf = me.isNotEmpty() && me.equals(username, ignoreCase = true)
     val repo = app.repository
 
+    // Your Saved tab can be turned off: Saved has its own page too (#330).
+    val savedInProfile = app.settings.state.collectAsStateWithLifecycle().value.savedInProfile
     val tabs = buildList {
         add("Posts")
         add("Comments")
         if (isSelf) {
-            add("Saved")
+            if (savedInProfile) add("Saved")
             add("Upvoted")
             add("Downvoted")
         }
     }
-    val pager = rememberPagerState { tabs.size }
+    // A new tab list (the Saved tab turned on or off) starts again on the first tab.
+    val pager = key(tabs.size) { rememberPagerState { tabs.size } }
     // Your own lists reload on every return from a post (scores and votes
     // you just changed); others' after the usual five minutes.
     val staleAfter = if (isSelf) 30_000L else 5 * 60_000L
@@ -306,30 +321,27 @@ fun UserProfileBody(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PrimaryScrollableTabRow(
-                selectedTabIndex = pager.currentPage,
-                modifier = Modifier.weight(1f),
-                edgePadding = 0.dp,
-                containerColor = MaterialTheme.colorScheme.surface,
+            StableTabRow(tabs, pager.currentPage, Modifier.weight(1f)) { i ->
+                scope.launch { pager.animateScrollToPage(i) }
+            }
+            // On the tabs without a sort its place folds away smoothly, giving the tabs the
+            // room (#327); they're laid out from the start, so they still never move (#324).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = tabs[pager.currentPage] == "Posts" || tabs[pager.currentPage] == "Comments",
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally(expandFrom = Alignment.Start),
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally(shrinkTowards = Alignment.Start),
             ) {
-                tabs.forEachIndexed { i, t ->
-                    Tab(
-                        selected = pager.currentPage == i,
-                        onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                        text = { Text(t) },
+                Box(Modifier.width(SortBarSlot), contentAlignment = Alignment.Center) {
+                    SortBar(
+                        sort,
+                        time,
+                        onPick = { s, t ->
+                            sort = s
+                            if (t != null) time = t
+                        },
+                        sorts = listOf(PostSort.NEWEST, PostSort.HOT, PostSort.TOP),
                     )
                 }
-            }
-            if (tabs[pager.currentPage] == "Posts" || tabs[pager.currentPage] == "Comments") {
-                SortBar(
-                    sort,
-                    time,
-                    onPick = { s, t ->
-                        sort = s
-                        if (t != null) time = t
-                    },
-                    sorts = listOf(PostSort.NEWEST, PostSort.HOT, PostSort.TOP),
-                )
             }
         }
         // A drag from the start edge is the side bar's on the Profile tab (#158).
@@ -357,7 +369,10 @@ fun UserProfileBody(
                     scrollTop = scrollTop,
                     emptyLabel = "No comments yet",
                     staleAfterMillis = staleAfter,
-                ) { ProfileCommentCard(it) }
+                    // Connected rows as the Inbox's (#321).
+                    itemSpacing = 0.dp,
+                    rowContent = { c, i, n -> ProfileCommentRow(c, i, n) },
+                )
                 "Saved" -> PagedList(
                     rememberPagedSource("u_${username}_saved${if (hideNsfw) "_sfw" else ""}") { a ->
                         repo.getUserSaved(username, after = a)
@@ -514,6 +529,69 @@ private fun ProfileCommentCard(comment: Comment) {
             )
             Spacer(Modifier.height(6.dp))
             Text(comment.body.replace('\n', ' '), maxLines = 4, overflow = TextOverflow.Ellipsis, color = cs.onSurface)
+        }
+    }
+}
+
+/**
+ * The profile's tabs (#324): they scroll only as far as needed to show the picked tab, and
+ * otherwise stay put. Material's scrollable tab row re-centres the picked tab on every
+ * switch, so the whole row slid sideways as you moved between them.
+ */
+@Composable
+private fun StableTabRow(tabs: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var viewport by remember { mutableIntStateOf(0) }
+    // Each tab's span and its label's span, in the scrolled content's pixels.
+    val tabSpans = remember(tabs) { mutableStateMapOf<Int, IntRange>() }
+    val textSpans = remember(tabs) { mutableStateMapOf<Int, IntRange>() }
+    fun span(c: LayoutCoordinates): IntRange? {
+        val r = root ?: return null
+        if (!r.isAttached || !c.isAttached) return null
+        val x = r.localPositionOf(c, Offset.Zero).x.toInt()
+        return x..(x + c.size.width)
+    }
+    LaunchedEffect(selected, viewport, tabSpans[selected]) {
+        val b = tabSpans[selected] ?: return@LaunchedEffect
+        val target = when {
+            b.first < scroll.value -> b.first
+            b.last > scroll.value + viewport -> b.last - viewport
+            else -> return@LaunchedEffect
+        }
+        scroll.animateScrollTo(target)
+    }
+    Box(modifier.background(cs.surface).onSizeChanged { viewport = it.width }) {
+        // Drawn first, so the indicator sits on top of it, as on Search (#335).
+        HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = cs.surfaceVariant)
+        Box(Modifier.horizontalScroll(scroll).onPlaced { root = it }) {
+            Row {
+                tabs.forEachIndexed { i, t ->
+                    Tab(
+                        selected = i == selected,
+                        onClick = { onSelect(i) },
+                        modifier = Modifier.onPlaced { c -> span(c)?.let { tabSpans[i] = it } },
+                        selectedContentColor = cs.primary,
+                        unselectedContentColor = cs.onSurfaceVariant,
+                        text = {
+                            Text(t, maxLines = 1, modifier = Modifier.onPlaced { c -> span(c)?.let { textSpans[i] = it } })
+                        },
+                    )
+                }
+            }
+            // The indicator under the picked tab's label, the same pill as Search's tab row,
+            // moving with the theme's bouncy spatial spring as it does there (#335).
+            textSpans[selected]?.let { b ->
+                val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
+                val left by animateDpAsState(with(density) { b.first.toDp() }, spec, label = "tabIndicatorLeft")
+                val width by animateDpAsState(with(density) { (b.last - b.first).toDp() }, spec, label = "tabIndicatorWidth")
+                Box(
+                    Modifier.align(Alignment.BottomStart).offset(x = left).width(width).height(3.dp)
+                        .background(cs.primary, RoundedCornerShape(3.dp)),
+                )
+            }
         }
     }
 }

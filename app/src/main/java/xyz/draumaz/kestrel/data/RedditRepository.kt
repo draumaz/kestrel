@@ -27,6 +27,8 @@ import xyz.draumaz.kestrel.model.Post
 import xyz.draumaz.kestrel.model.RedditUser
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.model.SubredditIcons
+import xyz.draumaz.kestrel.model.SubredditRule
+import xyz.draumaz.kestrel.model.reportParams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -64,6 +66,9 @@ private const val MORE_LIMIT = 500
 
 /** How many hidden comments one tap fetches one by one, when a page doesn't reach them. */
 private const val MORE_BATCH = 10
+
+/** Reddit refuses the website sign-in a media upload (see [RedditRepository.uploadMediaAsset]). */
+const val WEB_UPLOAD_REFUSED = "Reddit doesn't take photo or video uploads with the website sign-in. Post a link to the file instead, or sign in with an API key."
 
 private const val POPULAR_SUBS_KEY = "popularCommunities"
 private const val POPULAR_SUBS_AT_KEY = "popularCommunitiesAt"
@@ -708,7 +713,17 @@ class RedditRepository(val client: RedditClient) {
         }
 
     private fun throwIfErrors(body: JsonElement?) {
-        apiErrors(body).firstOrNull()?.let { throw Exception(it) }
+        val first = (body["json"]["errors"].arr() ?: emptyList()).firstOrNull() ?: return
+        val list = first.arr()
+        // Reddit's [code, message, field]: the code and field let a composer say what to fix.
+        if (list != null && list.size > 1) {
+            throw RedditFormException(
+                code = (list[0] as? JsonPrimitive)?.content ?: "",
+                message = (list[1] as? JsonPrimitive)?.content ?: list[1].toString(),
+                field = list.getOrNull(2)?.let { (it as? JsonPrimitive)?.content },
+            )
+        }
+        throw Exception(apiErrors(body).first())
     }
 
     /** Replies to [parentFullname] (t3_ post or t1_ comment); returns the new comment at [depth]. */
@@ -836,9 +851,13 @@ class RedditRepository(val client: RedditClient) {
         spoiler: Boolean = false,
         sendReplies: Boolean = true,
         flair: Flair? = null,
+        /** A text post's body as Reddit's richtext (photos or videos in it, [InlineMedia]), instead of [text]. */
+        richtextJson: String? = null,
     ): String {
         val data = linkedMapOf<String, Any?>("api_type" to "json", "sr" to subreddit, "title" to title, "kind" to kind)
-        if (kind == "self") data["text"] = text ?: ""
+        if (kind == "self") {
+            if (richtextJson != null) data["richtext_json"] = richtextJson else data["text"] = text ?: ""
+        }
         if (kind == "link" || kind == "image") {
             data["url"] = url ?: ""
             if (!text.isNullOrEmpty()) data["text"] = text
@@ -886,8 +905,9 @@ class RedditRepository(val client: RedditClient) {
         throwIfErrors(client.post("/api/comment", mapOf("api_type" to "json", "thing_id" to parentFullname, "text" to text)))
     }
 
+    /** On the API host: with the website sign-in, www's /api/compose answers 401. */
     suspend fun composeMessage(to: String, subject: String, text: String) {
-        throwIfErrors(client.post("/api/compose", mapOf("api_type" to "json", "to" to to, "subject" to subject, "text" to text)))
+        throwIfErrors(client.postApi("/api/compose", mapOf("api_type" to "json", "to" to to, "subject" to subject, "text" to text)))
     }
 
     /**
@@ -911,7 +931,15 @@ class RedditRepository(val client: RedditClient) {
             type = "image/jpeg"
         }
         val name = MediaUpload.fileName(filename, type)
-        val lease = client.post("/api/media/asset.json", MediaUpload.leaseParams(name, type))
+        // The API host: the website's /api/media/asset.json refuses the website
+        // session (403), its token_v2 is taken there (as iOS does). Should that be
+        // refused too, say so instead of "HTTP 403".
+        val lease = try {
+            client.postApi("/api/media/asset.json", MediaUpload.leaseParams(name, type))
+        } catch (e: RedditApiException) {
+            if (e.statusCode == 403 && client.isWebMode()) throw Exception(WEB_UPLOAD_REFUSED)
+            throw e
+        }
         val args = MediaUpload.uploadForm(lease)
         val action = args["action"].str() ?: throw Exception("Could not get an upload lease.")
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -932,14 +960,82 @@ class RedditRepository(val client: RedditClient) {
     suspend fun uploadImage(bytes: ByteArray, filename: String, mimeType: String): String =
         uploadMediaAsset(bytes, filename, mimeType).url
 
+    /** Uploads a photo, GIF or video for a text post's body; returns its line for the body ([InlineMedia]). */
+    suspend fun uploadInlineMedia(bytes: ByteArray, filename: String, mimeType: String): String {
+        val asset = uploadMediaAsset(bytes, filename, mimeType)
+        if (asset.assetId.isEmpty()) throw Exception("Reddit didn't take the file.")
+        // Images lease under their real format (see uploadMediaAsset): a GIF by its bytes.
+        val type = if (mimeType.startsWith("video/")) mimeType else MediaUpload.imageMimeType(bytes, mimeType)
+        return InlineMedia.markdown(InlineMedia.kind(type), asset.assetId)
+    }
+
+    /** A Markdown body (with [InlineMedia] lines) as Reddit's richtext JSON, by Reddit's own converter. */
+    suspend fun richtextJson(markdown: String): String {
+        // The API host: www.reddit.com has no such endpoint (404) for the website session.
+        val res = client.postApi("/api/convert_rte_body_format", InlineMedia.convertParams(markdown))
+        val output = res["output"]
+        if (output == null || output["document"].arr() == null) throw Exception("Reddit couldn't read the post's text.")
+        return output.toString()
+    }
+
+    /**
+     * What [subreddit] takes and asks of a new post: its About (post types, submit
+     * text, OC tag) and its post requirements (title and body rules, required flair).
+     * Either can fail on its own (a private community, one without requirements):
+     * what's missing reads as no rule.
+     */
+    suspend fun getPostRules(subreddit: String): PostRules {
+        val about = runCatching { client.get("/r/$subreddit/about")["data"] }.getOrNull()
+        // ".json": the website session's www host 404s these paths without it (as user_flair_v2).
+        val req = runCatching { client.get("/api/v1/$subreddit/post_requirements.json") }.getOrNull()
+        if (about == null && req == null) throw Exception("Couldn't load r/$subreddit's rules.")
+        return PostRules.parse(about, req)
+    }
+
+    /**
+     * Your post just made in [subreddit] titled [title], for posts Reddit answers
+     * without an id (an image post is made after the answer): your newest posts,
+     * a few tries while it appears. Null when it doesn't show up.
+     */
+    suspend fun findMyNewPost(subreddit: String, title: String, since: Long): Post? {
+        val me = app.session.username.ifEmpty { return null }
+        repeat(4) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(2_000)
+            val found = runCatching { getUserPosts(me, limit = 5, sort = PostSort.NEWEST).items }.getOrNull().orEmpty()
+                .firstOrNull { it.subreddit.equals(subreddit, true) && it.title == title && it.createdUtc >= since - 60_000 }
+            if (found != null) return found
+        }
+        return null
+    }
+
+    /** Marks your post [postId] (id36) in [subreddit] as original content (the community's OC tag). */
+    suspend fun setOriginalContent(subreddit: String, postId: String) {
+        throwIfErrors(
+            client.post(
+                "/api/set_original_content",
+                linkedMapOf("id" to postId, "fullname" to "t3_$postId", "should_set_oc" to "true", "executed" to "false", "r" to subreddit),
+            ),
+        )
+    }
+
     // --- Post actions: hide / report / block / crosspost ---
 
     suspend fun setHidden(fullname: String, hidden: Boolean) {
         client.post(if (hidden) "/api/hide" else "/api/unhide", mapOf("id" to fullname))
     }
 
-    suspend fun report(fullname: String, reason: String) {
-        client.post("/api/report", mapOf("thing_id" to fullname, "reason" to reason))
+    /** Reports [fullname]; [subRule] sends [reason] as one of [subreddit]'s own rules (#325). */
+    suspend fun report(fullname: String, reason: String, subreddit: String? = null, subRule: Boolean = false) {
+        client.post("/api/report", reportParams(fullname, reason, subreddit, subRule))
+    }
+
+    private val reportRulesCache = java.util.concurrent.ConcurrentHashMap<String, List<SubredditRule>>()
+
+    /** A sub's rules for the Report dialog, fetched once per sub per app run (#325). */
+    suspend fun getReportRules(subreddit: String): List<SubredditRule> {
+        val key = subreddit.lowercase()
+        reportRulesCache[key]?.let { return it }
+        return SubredditRule.listFrom(client.get("/r/$subreddit/about/rules")).also { reportRulesCache[key] = it }
     }
 
     /** Reports a user to Reddit's admins (#221). */
@@ -1009,9 +1105,16 @@ class RedditRepository(val client: RedditClient) {
 
     /** The post flairs you can pick in [subreddit] (v2: with colours, emoji and editable text; ".json" as for user flair). */
     suspend fun getLinkFlairs(subreddit: String): List<Flair> = try {
-        (client.get("/r/$subreddit/api/link_flair_v2.json").arr() ?: emptyList()).map(Flair::fromJson).filter { it.text.isNotEmpty() }
+        loadLinkFlairs(subreddit)
     } catch (_: Exception) {
         emptyList() // subreddit may have no flairs / no permission
+    }
+
+    /** As [getLinkFlairs], but a failed request throws (the composer retries it). A 403 / 404 is "no flairs". */
+    suspend fun loadLinkFlairs(subreddit: String): List<Flair> = try {
+        (client.get("/r/$subreddit/api/link_flair_v2.json").arr() ?: emptyList()).map(Flair::fromJson).filter { it.text.isNotEmpty() }
+    } catch (e: RedditApiException) {
+        if (e.statusCode == 403 || e.statusCode == 404) emptyList() else throw e
     }
 
     /** Sets the flair of your post [postFullname] in [subreddit] ([flair] null: no flair; its text is yours for an editable one). */
@@ -1031,7 +1134,11 @@ class RedditRepository(val client: RedditClient) {
         spoiler: Boolean = false,
         sendReplies: Boolean = true,
         flair: Flair? = null,
-    ) {
+        /** Per image, in the order of [mediaIds]: its caption and link (empty: none). */
+        captions: List<String> = emptyList(),
+        links: List<String> = emptyList(),
+        originalContent: Boolean = false,
+    ): String {
         val body = buildJsonObject {
             put("sr", subreddit)
             put("submit_type", "subreddit")
@@ -1042,7 +1149,7 @@ class RedditRepository(val client: RedditClient) {
             put("spoiler", spoiler)
             put("nsfw", nsfw)
             put("kind", "self")
-            put("original_content", false)
+            put("original_content", originalContent)
             put("post_to_twitter", false)
             put("sendreplies", sendReplies)
             put("validate_on_submit", true)
@@ -1051,10 +1158,21 @@ class RedditRepository(val client: RedditClient) {
                 put("flair_text", flair.text)
             }
             put("items", buildJsonArray {
-                for (id in mediaIds) addJsonObject { put("caption", ""); put("outbound_url", ""); put("media_id", id) }
+                mediaIds.forEachIndexed { i, id ->
+                    addJsonObject {
+                        put("caption", captions.getOrNull(i).orEmpty())
+                        put("outbound_url", links.getOrNull(i).orEmpty())
+                        put("media_id", id)
+                    }
+                }
             })
         }
-        throwIfErrors(client.postJson("/api/submit_gallery_post.json", body.toString()))
+        val res = client.postJson("/api/submit_gallery_post.json", body.toString())
+        throwIfErrors(res)
+        // The new post: its id, or the link Reddit sends instead ("" when neither).
+        return res["json"]["data"]["id"].str()?.removePrefix("t3_")
+            ?: res["json"]["data"]["url"].str()?.let { Regex("/comments/([a-z0-9]+)").find(it)?.groupValues?.get(1) }
+            ?: ""
     }
 
     /** Submits a video (or video-gif) post from S3 urls returned by [uploadMediaAsset]. */
@@ -1125,11 +1243,11 @@ class RedditRepository(val client: RedditClient) {
         )
     }
 
-    suspend fun deleteMultireddit(multipath: String) { client.delete("/api/multi$multipath") }
+    suspend fun deleteMultireddit(multipath: String) { client.delete("/api/multi${multiPath(multipath)}") }
 
     /** Renames / re-describes a custom feed, or makes it public or private (its communities stay). */
     suspend fun updateMultireddit(multi: Multireddit, displayName: String, description: String, visibility: String) {
-        val multipath = multi.path.trimEnd('/')
+        val multipath = multiPath(multi.path)
         val model = buildJsonObject {
             put("display_name", displayName)
             put("description_md", description)
@@ -1150,12 +1268,14 @@ class RedditRepository(val client: RedditClient) {
         )
     }
 
+    /** Adds [subreddit] to a custom feed, in the form Reddit documents (#368). */
     suspend fun addSubredditToMulti(multipath: String, subreddit: String) {
-        client.put("/api/multi$multipath/r/$subreddit", buildJsonObject { put("name", subreddit) }.toString())
+        val (path, form) = addToMultiRequest(multipath, subreddit)
+        throwIfErrors(client.putForm(path, form))
     }
 
     suspend fun removeSubredditFromMulti(multipath: String, subreddit: String) {
-        client.delete("/api/multi$multipath/r/$subreddit")
+        client.delete("/api/multi${multiPath(multipath)}/r/${subreddit.removePrefix("r/").trim()}")
     }
 
     /**
@@ -1178,6 +1298,25 @@ class RedditRepository(val client: RedditClient) {
             return data
         }
     }
+}
+
+/**
+ * A custom feed's path as the multi API takes it, "/user/x/m/name": Reddit's own
+ * `path` ends in "/", and passed as it was, adding to a feed from its Manage screen
+ * went to ".../m/name//r/sub" and failed (#368).
+ */
+internal fun multiPath(path: String): String = "/" + path.trim('/')
+
+/** PUT /api/multi/{multipath}/r/{srname}: its path and documented form (model = {"name": srname}). */
+internal fun addToMultiRequest(multipath: String, subreddit: String): Pair<String, Map<String, Any?>> {
+    val path = multiPath(multipath)
+    val sr = subreddit.removePrefix("r/").trim()
+    return "/api/multi$path/r/$sr" to mapOf(
+        "model" to buildJsonObject { put("name", sr) }.toString(),
+        "multipath" to path,
+        "srname" to sr,
+        "api_type" to "json",
+    )
 }
 
 /** [RedditRepository.getUserIcons]' answer: lowercased name → picture; none for a user without one. */

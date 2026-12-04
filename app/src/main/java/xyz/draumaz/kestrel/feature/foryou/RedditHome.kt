@@ -653,7 +653,7 @@ internal class HomeBatch(val page: List<PagePost>, val full: EarlyFullPosts)
 /** Debug builds only: when each step of a Home page landed, to measure first paint. */
 private fun homeTrace(step: String, started: Long) {
     if (xyz.draumaz.kestrel.BuildConfig.DEBUG) {
-        android.util.Log.d("IlayHome", "$step +${System.currentTimeMillis() - started}ms")
+        android.util.Log.d("KestrelHome", "$step +${System.currentTimeMillis() - started}ms")
     }
 }
 
@@ -972,7 +972,7 @@ class RedditHomeEngine internal constructor(private val c: AppContainer, private
                         .size(coil3.size.Size(coil3.size.Dimension(width), coil3.size.Dimension.Undefined)).build(),
                 )
             }
-            p.subredditIcon?.takeIf { s.subredditIcons }?.let { loader.enqueue(coil3.request.ImageRequest.Builder(c.context).data(it).build()) }
+            p.subredditIcon?.takeIf { s.subredditIcons && !s.subredditIconsHidden }?.let { loader.enqueue(coil3.request.ImageRequest.Builder(c.context).data(it).build()) }
         }
     }
 

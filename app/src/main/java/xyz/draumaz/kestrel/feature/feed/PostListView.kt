@@ -60,8 +60,6 @@ import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -78,6 +76,7 @@ import xyz.draumaz.kestrel.feature.digest.digestRows
 import xyz.draumaz.kestrel.feature.digest.rememberDigestUnread
 import xyz.draumaz.kestrel.feature.digest.rememberDigestView
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,6 +85,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import xyz.draumaz.kestrel.ui.PRESSED_CORNER
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -128,7 +130,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlin.math.roundToInt
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableFloatStateOf
@@ -174,14 +181,14 @@ fun PostListView(
      * it goes, given its height, so it moves with the top bar and leaves with it.
      */
     floatingChipsY: ((Int) -> Int)? = null,
+    /** The floating row's height while it's there, 0 when it's gone: the bar leaves with it (#320). */
+    onFloatingChipsHeight: (Int) -> Unit = {},
     /** Bumped to go to the top and refresh, with the spinner (the Refresh floating button, #90). */
     refreshRequests: Int = 0,
     /** Hosted by the Posts tab: its re-tap and Back signals, and Home's hidden subreddits, apply. */
     postsTab: Boolean = false,
     /** Bumped to take the posts you've read off the list, with Undo (the Hide read posts floating button, #99). */
     hideReadRequests: Int = 0,
-    /** A second row under the chips, in the list and floating (Home's favorites, #311); given the chips' outline. */
-    feedRow: (@Composable (Float) -> Unit)? = null,
 ) {
     val controller = rememberFeedController(feedKey)
     val ui by controller.ui.collectAsStateWithLifecycle()
@@ -222,7 +229,6 @@ fun PostListView(
             digest = showDigest,
             onDigest = if (digestChip) ({ on: Boolean -> app.digest.onPosts.value = on }) else null,
         )
-        feedRow?.invoke(outline)
     } }
     // Under a fixed top bar (subreddits, custom feeds, #86) the floating row
     // follows the finger on its own, as Home's does with its bar: out as you
@@ -273,6 +279,21 @@ fun PostListView(
             (chipsY?.invoke(row.size) ?: info.beforeContentPadding) - rowY
         }
     }
+    // The bar is leaving while the list's row is still right under it, its own place (#362):
+    // the first scroll down from the top, with no title row in the list. The bar goes faster
+    // than the list (it takes the chips' height with it, #320), so the floating spot is
+    // above the list's row and the row would just scroll up under the status bar's fade.
+    // The floating row takes over then and leaves with the bar, as it does every other time.
+    val barPlacedNoTitle by rememberUpdatedState(header == null && floatingChipsY != null)
+    val leavingWithBar by remember(listState) {
+        derivedStateOf {
+            val place = chipsY ?: return@derivedStateOf false
+            if (!barPlacedNoTitle) return@derivedStateOf false
+            val info = listState.layoutInfo
+            val row = info.visibleItemsInfo.firstOrNull { it.key == "sortbar" } ?: return@derivedStateOf false
+            place(row.size) < info.beforeContentPadding
+        }
+    }
     val past by remember(listState) {
         derivedStateOf {
             // At the list's very top its row is in its own place, whatever the bar does. The
@@ -280,6 +301,7 @@ fun PostListView(
             // frame before the list moved: the row counted as past, hid, and the floating
             // one sat under the bar's old height, behind it. No chips for a frame (#251).
             if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) false
+            else if (leavingWithBar) true
             else rowPast?.let { it > 0 } ?: (listState.layoutInfo.totalItemsCount > 0)
         }
     }
@@ -288,7 +310,8 @@ fun PostListView(
         derivedStateOf {
             val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sortbar" }
             val by = rowPast
-            if (row == null || row.size == 0 || by == null) 1f else (by.toFloat() / row.size).coerceIn(0f, 1f)
+            if (leavingWithBar) 1f
+            else if (row == null || row.size == 0 || by == null) 1f else (by.toFloat() / row.size).coerceIn(0f, 1f)
         }
     }
     val isData = ui is FeedUi.Data || showDigest
@@ -484,6 +507,12 @@ fun PostListView(
         // slowly they swap back and forth, so the chips blinked (#242, #248).
         if (chipsAt != null && isData) {
             var height by remember { mutableIntStateOf(0) }
+            // Only the bar that places it (Home's, a subreddit's): its own float has no bar.
+            if (floatingChipsY != null) {
+                val report by rememberUpdatedState(onFloatingChipsHeight)
+                LaunchedEffect(height) { report(height) }
+                DisposableEffect(Unit) { onDispose { report(0) } }
+            }
             val barColor = MaterialTheme.colorScheme.surface
             Box(
                 Modifier
@@ -606,6 +635,9 @@ private fun FeedList(
                 }
             }
     }
+
+    // Load-time stats: the first posts on screen since the app started (once).
+    if (posts.isNotEmpty()) LaunchedEffect(Unit) { xyz.draumaz.kestrel.core.Analytics.feedShown() }
 
     // Settings › Mark read on scroll (#201): a post counts as read once it has gone off the
     // top of the screen, scrolled past, not as soon as it has been on screen a second.
@@ -744,7 +776,10 @@ private fun iconFor(s: PostSort): ImageVector = when (s) {
     PostSort.RISING -> Icons.AutoMirrored.Rounded.TrendingUp
 }
 
-/** The profile's sort: a button that opens the list (no room beside its tabs for [FeedChips]). */
+/**
+ * The profile's sort: a round button that opens the list (no room beside its tabs for
+ * [FeedChips]). Icon only, so the tabs keep their room (#324); the sort is in its label.
+ */
 @Composable
 fun SortBar(
     sort: PostSort,
@@ -753,17 +788,20 @@ fun SortBar(
     sorts: List<PostSort>,
 ) {
     val scope = rememberCoroutineScope()
-    Row(Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
-        AssistChip(
-            onClick = { scope.launch { showSortSheet(sort, time, onPick, sorts) } },
-            label = { Text(if (sort.needsTime) "${sort.label} · ${time.label}" else sort.label) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp)) },
-            shape = CircleShape,
-            border = null,
-            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        )
+    val label = "Sort: " + if (sort.needsTime) "${sort.label}, ${time.label}" else sort.label
+    Box(
+        Modifier.padding(horizontal = 6.dp).size(40.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClickLabel = label) { scope.launch { showSortSheet(sort, time, onPick, sorts) } }
+            .semantics { contentDescription = label; role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
     }
 }
+
+/** [SortBar]'s width with its padding: kept on every profile tab so the tabs don't move (#324). */
+val SortBarSlot = 52.dp
 
 /**
  * The sort, with Top's time ranges in the same sheet (#181): New or Hot applies at once,
@@ -944,15 +982,28 @@ private fun FeedChips(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun FeedChip(label: String, selected: Boolean, outline: Float = 0f, onClick: () -> Unit) {
+internal fun FeedChip(
+    label: String,
+    selected: Boolean,
+    outline: Float = 0f,
+    /** Always shown in place of the tick (Appearance's post layouts keep their icons, #351). */
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
-    val corner by animateDpAsState(if (selected) 18.dp else 8.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chipCorner")
+    // Held down, the chip's corners tighten part way and spring back (M3 Expressive's press morph, #361).
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val rest = if (selected) 18.dp else 8.dp
+    val corner by animateDpAsState(if (pressed) rest * PRESSED_CORNER else rest, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chipCorner")
     // The tick sits inside the label, so it starts from the label's padding:
     // pull it out toward the chip's edge, where a chip's leading icon belongs (#57).
-    val pull by animateDpAsState(if (selected) 8.dp else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chipTick")
+    val pull by animateDpAsState(if (selected || icon != null) 8.dp else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chipTick")
     FilterChip(
         selected = selected,
         onClick = onClick,
+        interactionSource = press,
         label = {
             Row(
                 Modifier.layout { measurable, constraints ->
@@ -962,20 +1013,25 @@ internal fun FeedChip(label: String, selected: Boolean, outline: Float = 0f, onC
                 },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AnimatedVisibility(
-                    selected,
-                    enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
-                    exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
-                ) {
-                    Row {
-                        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                if (icon != null) {
+                    Icon(icon, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    AnimatedVisibility(
+                        selected,
+                        enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
+                        exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+                    ) {
+                        Row {
+                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
                     }
                 }
                 Text(label)
             }
         },
-        modifier = Modifier.height(36.dp),
+        modifier = modifier.height(36.dp),
         shape = RoundedCornerShape(corner),
         border = if (outline > 0f) BorderStroke(1.dp, cs.outlineVariant.copy(alpha = outline)) else null,
         colors = FilterChipDefaults.filterChipColors(

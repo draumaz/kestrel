@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,9 +71,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.nav.LocalNavigator
+import xyz.draumaz.kestrel.settings.ColorChoice
 import xyz.draumaz.kestrel.settings.PaletteStyle
 import xyz.draumaz.kestrel.settings.Settings
 import xyz.draumaz.kestrel.settings.ThemeMode
+import xyz.draumaz.kestrel.settings.colorChoice
 import xyz.draumaz.kestrel.ui.theme.AppTheme
 import xyz.draumaz.kestrel.ui.theme.isAppInDarkTheme
 import kotlinx.coroutines.launch
@@ -112,27 +116,25 @@ fun ThemeColorsScreen() {
 }
 
 /**
- * The page's controls, also the setup's Look step, and Settings › Appearance's colour
- * part, where [showPreview] is off: the page's own sample post is pinned above it.
+ * The page's controls, also the setup's Look step. Settings › Appearance shows the
+ * same controls as rows of its own (#375), with its own sample post.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ThemeColorsContent(showPreview: Boolean = true) {
+    val editingDark = remember { mutableStateOf<Boolean?>(null) }
+    Column {
+        if (showPreview) Box(Modifier.padding(horizontal = 16.dp)) { ThemePreview() }
+        ThemeModeControls()
+        ThemeAccentControls(editingDark)
+    }
+}
+
+/** Light or dark, AMOLED black, and whether dark mode has colours of its own (#356). */
+@Composable
+fun ThemeModeControls() {
     val s by app.settings.state.collectAsStateWithLifecycle()
     val ctrl = app.settings
-    val cs = MaterialTheme.colorScheme
-    val dark = isAppInDarkTheme(s)
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    // The wallpaper's main colour, for the style previews when its colours are on.
-    val wallpaper = remember {
-        runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }.getOrNull()
-    }
-    val seed = if (s.useDynamicColor && wallpaper != null) wallpaper.toLong() and 0xFFFFFFFFL else s.seedColor
-
     Column(Modifier.padding(horizontal = 16.dp)) {
-        if (showPreview) ThemePreview()
-
         Heading("Mode")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             val modes = listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark")
@@ -144,49 +146,146 @@ fun ThemeColorsContent(showPreview: Boolean = true) {
                 ) { Text(label) }
             }
         }
-        SwitchTile("AMOLED black", "Pure black surfaces in dark mode", Icons.Rounded.DarkMode, s.amoled, onChange = ctrl::setAmoled)
+        SwitchTile("AMOLED black", AMOLED_SUBTITLE, Icons.Rounded.DarkMode, s.amoled, onChange = ctrl::setAmoled)
+        SwitchTile("Different colours in dark mode", SEPARATE_DARK_SUBTITLE, Icons.Rounded.Contrast, s.separateDarkColors, onChange = ctrl::setSeparateDarkColors)
+    }
+}
 
-        Heading("Accent colour")
-        SwitchTile("Wallpaper colours", "Take the colours from your wallpaper", Icons.Rounded.Wallpaper, s.useDynamicColor, onChange = ctrl::setUseDynamicColor)
-        if (!s.useDynamicColor) {
-            FlowRow(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                for (c in ACCENT_SWATCHES) {
-                    SchemeSwatch(c, dark, s.paletteStyle, selected = s.seedColor == c) { ctrl.setSeedColor(c) }
-                }
-                // Any colour (#84): the last one picked, or a colour wheel until there is one.
-                val custom = s.customSeedColor ?: s.seedColor.takeIf { it !in ACCENT_SWATCHES }
-                val customSelected = s.seedColor !in ACCENT_SWATCHES
-                val pick: () -> Unit = { scope.launch { pickCustomColor(custom ?: s.seedColor)?.let(ctrl::setCustomSeedColor) } }
-                if (custom != null) {
-                    Box(contentAlignment = Alignment.Center) {
-                        SchemeSwatch(custom, dark, s.paletteStyle, selected = customSelected, onClick = pick)
-                        if (!customSelected) Icon(Icons.Rounded.Colorize, "Custom colour", tint = Color.White)
-                    }
-                } else {
-                    Box(
-                        Modifier.size(56.dp).background(cs.surfaceContainerHighest, CircleShape).clickable(onClick = pick),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Colorize, "Custom colour") }
+internal const val AMOLED_SUBTITLE = "Pure black surfaces in dark mode"
+internal const val SEPARATE_DARK_SUBTITLE = "Pick dark mode's colours on their own, like wallpaper colours in light and Monochrome in dark"
+
+/**
+ * Which mode's colours the accent and palette controls set (#356), and those setters.
+ * [editingDark]: which mode they set, null until picked (the mode the app is in now);
+ * kept by the caller so all the controls agree.
+ */
+internal class ColourTarget(
+    val separate: Boolean,
+    val editing: Boolean,
+    val choice: ColorChoice,
+    val swatchDark: Boolean,
+    val seed: Long,
+    val setDynamic: (Boolean) -> Unit,
+    val setSeed: (Long) -> Unit,
+    val setCustom: (Long) -> Unit,
+    val setStyle: (PaletteStyle) -> Unit,
+) {
+    val accentHeading get() = if (!separate) "Accent colour" else if (editing) "Dark mode accent" else "Light mode accent"
+    val paletteHeading get() = if (!separate) "Palette style" else if (editing) "Dark mode palette style" else "Light mode palette style"
+}
+
+@Composable
+internal fun colourTarget(editingDark: MutableState<Boolean?>): ColourTarget {
+    val s by app.settings.state.collectAsStateWithLifecycle()
+    val ctrl = app.settings
+    val dark = isAppInDarkTheme(s)
+    val context = LocalContext.current
+    // The wallpaper's main colour, for the style previews when its colours are on.
+    val wallpaper = remember {
+        runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }.getOrNull()
+    }
+    // "Different colours in dark mode" (#356): which mode's colours the controls pick,
+    // shown in that mode's own swatches. Starts on the mode the app is in now.
+    val editing = editingDark.value ?: dark
+    val darkSet = s.separateDarkColors && editing
+    val choice = s.colorChoice(darkSet)
+    return ColourTarget(
+        separate = s.separateDarkColors,
+        editing = editing,
+        choice = choice,
+        swatchDark = if (s.separateDarkColors) editing else dark,
+        seed = if (choice.useDynamicColor && wallpaper != null) wallpaper.toLong() and 0xFFFFFFFFL else choice.seedColor,
+        setDynamic = if (darkSet) ctrl::setDarkUseDynamicColor else ctrl::setUseDynamicColor,
+        setSeed = if (darkSet) ctrl::setDarkSeedColor else ctrl::setSeedColor,
+        setCustom = if (darkSet) ctrl::setDarkCustomSeedColor else ctrl::setCustomSeedColor,
+        setStyle = if (darkSet) ctrl::setDarkPaletteStyle else ctrl::setPaletteStyle,
+    )
+}
+
+/**
+ * The accent and the palette style; with "Different colours in dark mode", first the
+ * Light mode / Dark mode switch they're for. Settings › Appearance shows each part as
+ * a row of its own (#375); the theme page and setup show them together here.
+ */
+@Composable
+fun ThemeAccentControls(editingDark: MutableState<Boolean?>) {
+    val t = colourTarget(editingDark)
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        if (t.separate) {
+            // Which mode the accent and palette below are for.
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                listOf(false to "Light mode", true to "Dark mode").forEachIndexed { i, (isDark, label) ->
+                    SegmentedButton(
+                        selected = t.editing == isDark,
+                        onClick = { editingDark.value = isDark },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label) }
                 }
             }
-            HexField(s.seedColor) { ctrl.setCustomSeedColor(it) }
         }
+        Heading(t.accentHeading)
+        SwitchTile("Wallpaper colours", WALLPAPER_SUBTITLE, Icons.Rounded.Wallpaper, t.choice.useDynamicColor, onChange = t.setDynamic)
+        if (!t.choice.useDynamicColor) ThemeAccentSwatches(editingDark, Modifier.padding(top = 4.dp))
+        Heading(t.paletteHeading)
+        ThemePaletteRow(editingDark)
+    }
+}
 
-        Heading("Palette style")
+internal const val WALLPAPER_SUBTITLE = "Take the colours from your wallpaper"
+
+/** The accent swatches, any colour (#84), and its hex code. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ThemeAccentSwatches(editingDark: MutableState<Boolean?>, modifier: Modifier = Modifier) {
+    val s by app.settings.state.collectAsStateWithLifecycle()
+    val t = colourTarget(editingDark)
+    val choice = t.choice
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    Column(modifier) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            for (c in ACCENT_SWATCHES) {
+                SchemeSwatch(c, t.swatchDark, choice.paletteStyle, selected = choice.seedColor == c) { t.setSeed(c) }
+            }
+            // Any colour (#84): the last one picked, or a colour wheel until there is one.
+            val custom = s.customSeedColor ?: choice.seedColor.takeIf { it !in ACCENT_SWATCHES }
+            val customSelected = choice.seedColor !in ACCENT_SWATCHES
+            val pick: () -> Unit = { scope.launch { pickCustomColor(custom ?: choice.seedColor)?.let(t.setCustom) } }
+            if (custom != null) {
+                Box(contentAlignment = Alignment.Center) {
+                    SchemeSwatch(custom, t.swatchDark, choice.paletteStyle, selected = customSelected, onClick = pick)
+                    if (!customSelected) Icon(Icons.Rounded.Colorize, "Custom colour", tint = Color.White)
+                }
+            } else {
+                Box(
+                    Modifier.size(56.dp).background(cs.surfaceContainerHighest, CircleShape).clickable(onClick = pick),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Colorize, "Custom colour") }
+            }
+        }
+        HexField(choice.seedColor) { t.setCustom(it) }
+    }
+}
+
+/** How the colour spreads through the app, as Android's wallpaper styles. */
+@Composable
+fun ThemePaletteRow(editingDark: MutableState<Boolean?>) {
+    val t = colourTarget(editingDark)
+    Column {
         Text(
             "How the colour spreads through the app, as in Android's own wallpaper styles.",
             style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(PaletteStyle.entries) { style ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp)) {
-                    SchemeSwatch(seed, dark, style, selected = s.paletteStyle == style) { ctrl.setPaletteStyle(style) }
+                    SchemeSwatch(t.seed, t.swatchDark, style, selected = t.choice.paletteStyle == style) { t.setStyle(style) }
                     Spacer(Modifier.height(6.dp))
                     Text(style.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
@@ -312,6 +411,9 @@ internal fun themeSummary(s: Settings): String {
         ThemeMode.LIGHT -> "Light"
         ThemeMode.DARK -> "Dark"
     }
-    val colour = if (s.useDynamicColor) "Wallpaper colours" else "#%06X".format(s.seedColor and 0xFFFFFF)
-    return "$mode · $colour · ${s.paletteStyle.label}"
+    fun colours(c: ColorChoice) =
+        "${if (c.useDynamicColor) "Wallpaper colours" else "#%06X".format(c.seedColor and 0xFFFFFF)} · ${c.paletteStyle.label}"
+    val light = colours(s.colorChoice(false))
+    // Dark mode's own colours (#356) after light mode's.
+    return if (s.separateDarkColors) "$mode · $light · Dark: ${colours(s.colorChoice(true))}" else "$mode · $light"
 }

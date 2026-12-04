@@ -1,6 +1,7 @@
 package xyz.draumaz.kestrel.core.net
 
 import xyz.draumaz.kestrel.auth.AuthRepository
+import xyz.draumaz.kestrel.core.Analytics
 import xyz.draumaz.kestrel.core.AppJson
 import xyz.draumaz.kestrel.core.RedditConstants
 import xyz.draumaz.kestrel.core.get
@@ -277,17 +278,19 @@ class RedditClient(
                 return res.code to withContext(Dispatchers.IO) { res.body.string() }
             }
         }
-        val first = once()
-        if (!webMode && first.first == 401) {
+        var result = once()
+        if (!webMode && result.first == 401) {
             val newToken = auth.refresh()
             if (newToken != null) {
                 token = newToken
                 tokenExpiry = store.tokenExpiry()
                 // If the retry itself fails, fall through to the original answer.
-                return try { once() } catch (_: IOException) { first }
+                result = try { once() } catch (_: IOException) { result }
             }
         }
-        return first
+        // Anonymous error stats: the address as a template, never its names or ids.
+        if (result.first >= 400) Analytics.apiError(url, result.first)
+        return result
     }
 
     /**
@@ -347,6 +350,7 @@ class RedditClient(
                 if (attempt == 0) delay(250)
             }
         }
+        Analytics.apiError(url, 0)
         if (cacheOn) cache.read(cacheKey(path, query))?.let { return ApiResult(it, fromCache = true) }
         throw lastError!!
     }
@@ -360,6 +364,32 @@ class RedditClient(
             for ((k, v) in data) if (v != null) add(k, v.toString())
         }.build()
         val (status, text) = execute("POST", buildUrl(path, isGet = false, emptyMap()), form)
+        return parseOrThrow(status, text)
+    }
+
+    /**
+     * Form-encoded POST to Reddit's API host. With the website sign-in, as the
+     * session's token_v2 (a bearer token, as [gql] sends it): some endpoints
+     * refuse the website's cookies (the media upload lease answers 403, and
+     * www has no convert_rte_body_format). Otherwise [post].
+     */
+    suspend fun postApi(path: String, data: Map<String, Any?> = emptyMap()): JsonElement? {
+        ensureConfig()
+        if (!webMode) return post(path, data)
+        webCookie?.let { if (needsNewToken(it)) refreshWebToken() }
+        suspend fun send(): Pair<Int, String> {
+            val req = apiPostRequest(path, data, webCookie?.let { cookieValue(it, "token_v2") }.orEmpty())
+            http.await(req).use { res ->
+                captureRateLimit(res)
+                return res.code to withContext(Dispatchers.IO) { res.body.string() }
+            }
+        }
+        var (status, text) = send()
+        // A token Reddit no longer takes: renew it, retry once.
+        if ((status == 401 || status == 403) && refreshWebToken(rejected = true)) {
+            send().let { status = it.first; text = it.second }
+        }
+        if (status >= 400) Analytics.apiError(RedditConstants.OAUTH_API_BASE + path, status)
         return parseOrThrow(status, text)
     }
 
@@ -396,5 +426,18 @@ class RedditClient(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /** [postApi]'s request: the API host, the session's token_v2 as the bearer, no cookies. */
+        internal fun apiPostRequest(path: String, data: Map<String, Any?>, token: String): Request {
+            val form = FormBody.Builder().apply {
+                for ((k, v) in data) if (v != null) add(k, v.toString())
+            }.build()
+            val url = (RedditConstants.OAUTH_API_BASE + path).toHttpUrl().newBuilder().addQueryParameter("raw_json", "1").build()
+            return Request.Builder().url(url)
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", RedditConstants.WEB_USER_AGENT)
+                .post(form)
+                .build()
+        }
     }
 }

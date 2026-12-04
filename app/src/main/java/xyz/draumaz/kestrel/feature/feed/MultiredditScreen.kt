@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
+import androidx.compose.material.icons.outlined.Settings
 
 /** A custom feed (multireddit): its posts, with a shortcut to manage it. */
 @Composable
@@ -58,6 +59,7 @@ fun MultiredditScreen(username: String, name: String) {
                 )
             },
             floatingChipsY = if (!settings.floatingChips) null else bar::chipsY,
+            onFloatingChipsHeight = { bar.chipsHeight = it },
         )
         HidingTopBar(bar) {
             BloomTopBar(
@@ -89,7 +91,9 @@ fun MultiredditScreen(username: String, name: String) {
                             listOf(
                                 MenuAction(Icons.Outlined.VideoLibrary, "Browse media") { openMediaBrowser(nav, feedKey, listState) },
                                 MenuAction(Icons.Outlined.Share, "Share link") { nav.share("https://www.reddit.com/user/$username/m/$name/") },
+                                MenuAction(Icons.Outlined.Settings, "Settings") { nav.push(Route.Settings) },
                             ),
+                            quickSwitches = true,
                         )
                     }) { Icon(Icons.Rounded.MoreHoriz, "More") }
                 },

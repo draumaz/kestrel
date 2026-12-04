@@ -2,9 +2,10 @@
 
 package xyz.draumaz.kestrel.feature.settings
 
+import xyz.draumaz.kestrel.feature.feed.FeedChip
+import xyz.draumaz.kestrel.feature.feed.MenuGroup
 import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.ui.subredditName
-import xyz.draumaz.kestrel.feature.feed.MenuGroup
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
@@ -69,7 +70,7 @@ import xyz.draumaz.kestrel.ui.Overlays
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.material3.FilterChip
+
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -358,8 +359,7 @@ internal fun <T> InlineChoice(
                         selected = c.value == selected,
                         onClick = { onSelect(c.value) },
                         shape = SegmentedButtonDefaults.itemShape(i, choices.size),
-                        // The chosen one in the accent, as the chips below.
-                        colors = SegmentedButtonDefaults.colors(activeContainerColor = cs.primary, activeContentColor = cs.onPrimary),
+                        // The chosen one in the light accent, as Theme's Mode and the app's chips (#351).
                         modifier = Modifier.semantics { contentDescription = "$title: ${c.label}" },
                     ) { Text(c.label, maxLines = 1) }
                 }
@@ -371,18 +371,14 @@ internal fun <T> InlineChoice(
             ) {
                 items(choices.size) { i ->
                     val c = choices[i]
-                    FilterChip(
+                    // The app's filter chips (#351): squarer and grey, the chosen one round in the
+                    // light accent with a tick, or with its own icon where it has one (post layouts).
+                    FeedChip(
+                        c.label,
                         selected = c.value == selected,
-                        onClick = { onSelect(c.value) },
-                        label = { Text(c.label, maxLines = 1) },
-                        leadingIcon = c.icon?.let { ic -> { Icon(ic, null, Modifier.size(18.dp)) } },
-                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = cs.primary,
-                            selectedLabelColor = cs.onPrimary,
-                            selectedLeadingIconColor = cs.onPrimary,
-                        ),
+                        icon = c.icon,
                         modifier = Modifier.semantics { contentDescription = "$title: ${c.label}" },
-                    )
+                    ) { onSelect(c.value) }
                 }
             }
         }

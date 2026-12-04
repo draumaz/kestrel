@@ -33,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.core.view.OneShotPreDrawListener
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -198,6 +200,9 @@ class KestrelActivity : ComponentActivity() {
                 window.setBackgroundDrawable(null)
             }
         }
+        xyz.draumaz.kestrel.feature.media.keepStatusBarSpace(findViewById(android.R.id.content))
+        // Load-time stats: from the process starting to the first frame (once per process).
+        OneShotPreDrawListener.add(window.decorView) { Analytics.firstFrameDrawn() }
     }
 
     // Settings → Volume keys move between comments: a thread on screen takes
@@ -407,6 +412,19 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     // always takes Back (it never leaves the app), so without this a thread could only be closed
     // with its own arrow.
     val threadTakesBack = split != null && navigator.threadPaneActive && detailThreads.isNotEmpty()
+
+    // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
+    DisposableEffect(controller) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, dest, _ ->
+            Analytics.route(dest.route?.substringBefore('/')?.substringBefore('?')?.substringAfterLast('.'))
+        }
+        controller.addOnDestinationChangedListener(listener)
+        onDispose { controller.removeOnDestinationChangedListener(listener) }
+    }
+    LaunchedEffect(viewers) {
+        snapshotFlow { viewers.entries.lastOrNull { !it.closing }?.viewer?.let { it::class.simpleName + "Viewer" } }
+            .distinctUntilChanged().collect { Analytics.viewer(it) }
+    }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,

@@ -46,6 +46,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,6 +85,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
@@ -101,6 +107,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import xyz.draumaz.kestrel.app
+import xyz.draumaz.kestrel.core.Analytics
 import java.io.File
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -168,7 +175,9 @@ fun clearVideoCache(context: Context) {
 /** v.redd.it HLS (HLSPlaylist.m3u8) or a progressive mp4 (DASH_720.mp4, imgur, RedGifs…). */
 internal fun mediaItemFor(url: String): MediaItem =
     MediaItem.Builder().setUri(url).apply {
-        if (url.substringBefore('?').lowercase().endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        val path = url.substringBefore('?').lowercase()
+        if (path.endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (path.endsWith(".mpd")) setMimeType(MimeTypes.APPLICATION_MPD)
     }.build()
 
 private fun fmt(ms: Long): String {
@@ -190,8 +199,12 @@ internal fun clampPan(pan: Offset, zoom: Float, width: Float, height: Float): Of
     return Offset(pan.x.coerceIn(-maxX, maxX), pan.y.coerceIn(-maxY, maxY))
 }
 
+/**
+ * [progress] and [growth]: a clip opened from its spot in a card or the post grows out of it
+ * and back (#326), as a picture does (#319), its still standing in until it plays.
+ */
 @Composable
-internal fun VideoViewer(route: MediaViewer.Video) {
+internal fun VideoViewer(route: MediaViewer.Video, progress: () -> Float = { 1f }, growth: Growth? = null) {
     ImmersiveMode()
     val context = LocalContext.current
     val player = remember {
@@ -214,11 +227,14 @@ internal fun VideoViewer(route: MediaViewer.Video) {
     var speed by remember { mutableFloatStateOf(1f) }
     var speedMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The address playing now: Reddit's other ones are tried in turn when it fails (#371).
+    var playingSrc by remember { mutableStateOf(route.url) }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var ended by remember { mutableStateOf(false) } // stopped at the end (Loop videos off)
     var aspect by remember { mutableFloatStateOf(0f) }
-    var controls by remember { mutableStateOf(true) }
+    // Settings › Open videos without controls (#365): just the video until a tap.
+    var controls by remember { mutableStateOf(!app.settings.value.viewerControlsHidden) }
     var hideTick by remember { mutableIntStateOf(0) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -246,7 +262,15 @@ internal fun VideoViewer(route: MediaViewer.Video) {
             }
 
             override fun onPlayerError(e: PlaybackException) {
-                error = e.message ?: e.errorCodeName
+                Analytics.mediaError(player.currentMediaItem?.localConfiguration?.uri?.host, "video")
+                val next = VideoFallbacks.next(route.url, playingSrc)
+                if (next != null) {
+                    playingSrc = next
+                    player.setMediaItem(mediaItemFor(next), player.currentPosition.coerceAtLeast(0L))
+                    player.prepare()
+                    return
+                }
+                error = videoErrorText(e.errorCode)
             }
         }
         player.addListener(listener)
@@ -310,7 +334,9 @@ internal fun VideoViewer(route: MediaViewer.Video) {
     val link = route.externalUrl ?: route.url
     val controlsAlpha by animateFloatAsState(if (controls) 1f else 0f, tween(150), label = "videoControls")
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize()) {
+        // The black comes with a clip growing out of its spot.
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress() }.background(Color.Black))
         val err = error
         if (err != null) {
             Column(
@@ -320,7 +346,7 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                 Icon(Icons.Rounded.VideocamOff, null, Modifier.size(48.dp), tint = Color.White.copy(alpha = 0.54f))
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "This video can't be played in the app — its format isn't supported on this device.",
+                    err,
                     textAlign = TextAlign.Center,
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 15.sp,
@@ -334,20 +360,50 @@ internal fun VideoViewer(route: MediaViewer.Video) {
             }
         } else {
             // Tapping the video only toggles the overlay — it never changes play state.
-            // Pinch zooms, one finger pans while zoomed, a double tap zooms in or back out.
+            // Pinch zooms, one finger pans while zoomed. A double tap on the left or right
+            // third seeks 10 s back or forward (#379); in the middle it zooms in or back out.
             var zoom by remember { mutableFloatStateOf(1f) }
+            var flash by remember { mutableStateOf<SeekFlash?>(null) }
+            fun seekIn(zone: TapZone) {
+                flash = nextSeek(flash, zone, System.currentTimeMillis())
+                seekBy(if (zone == TapZone.Back) -SEEK_STEP_SECONDS else SEEK_STEP_SECONDS)
+            }
+            LaunchedEffect(flash) {
+                val shown = flash ?: return@LaunchedEffect
+                delay(SEEK_CHAIN_MS + 250)
+                if (flash == shown) flash = null
+            }
             var pan by remember { mutableStateOf(Offset.Zero) }
+            // Zoomed in, it fades on close instead of shrinking back.
+            LaunchedEffect(zoom > 1f) { growth?.zoomed = zoom > 1f }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .then(
+                        if (growth == null) Modifier else Modifier.graphicsLayer {
+                            val p = progress()
+                            if (p >= 1f) return@graphicsLayer
+                            // The viewer fills the window, so it sits at the root's origin.
+                            growFrom(growth.spot() ?: return@graphicsLayer, Offset.Zero, p)
+                        },
+                    )
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = {
-                                controls = !controls
-                                if (controls) hideTick++
+                            onTap = { at ->
+                                // Another tap right after a seek, on its side, seeks again.
+                                val zone = tapZone(at.x, size.width.toFloat())
+                                if (zoom <= 1f && continuesSeek(flash, zone, System.currentTimeMillis())) {
+                                    seekIn(zone)
+                                } else {
+                                    controls = !controls
+                                    if (controls) hideTick++
+                                }
                             },
                             onDoubleTap = { at ->
-                                if (zoom > 1f) {
+                                val zone = tapZone(at.x, size.width.toFloat())
+                                if (zoom <= 1f && zone != TapZone.Middle) {
+                                    seekIn(zone)
+                                } else if (zoom > 1f) {
                                     zoom = 1f
                                     pan = Offset.Zero
                                 } else {
@@ -375,6 +431,17 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
+                // The spot's still until the first frame, so what grows isn't empty.
+                if (!ready && route.thumb != null) {
+                    AsyncImage(
+                        model = remember(route.thumb) {
+                            ImageRequest.Builder(context).data(route.thumb).placeholderMemoryCacheKey(MemoryCache.Key(route.thumb)).build()
+                        },
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 AndroidView(
                     factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } },
                     onRelease = { player.clearVideoTextureView(it) },
@@ -388,12 +455,27 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                         .alpha(if (ready) 1f else 0f),
                 )
             }
-            if (!ready) Loading(Modifier.align(Alignment.Center), color = Color.White)
+            if (!ready) Loading(Modifier.align(Alignment.Center).graphicsLayer { alpha = if (progress() >= 1f) 1f else 0f }, color = Color.White)
+            // "−10 s" / "+10 s" on the side that was double-tapped.
+            flash?.let { f ->
+                val back = f.zone == TapZone.Back
+                Column(
+                    Modifier
+                        .align(if (back) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 32.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        .padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(if (back) Icons.Rounded.FastRewind else Icons.Rounded.FastForward, null, tint = Color.White)
+                    Text(if (back) "−${f.seconds} s" else "+${f.seconds} s", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
 
         // Playback controls overlay (tap the video to show/hide).
         if (err == null && ready && controlsAlpha > 0.01f) {
-            Box(Modifier.fillMaxSize().alpha(controlsAlpha).background(Color.Black.copy(alpha = 0.26f))) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = controlsAlpha * progress() }.background(Color.Black.copy(alpha = 0.26f))) {
                 Row(
                     Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -461,7 +543,7 @@ internal fun VideoViewer(route: MediaViewer.Video) {
                 // whose mp4 the save finds from it (#261).
                 downloadUrl = route.downloadUrl?.takeIf { ".m3u8" !in it || Uri.parse(it).host == "v.redd.it" },
                 downloadIsVideo = true,
-                modifier = if (err == null) Modifier.alpha(controlsAlpha) else Modifier,
+                modifier = if (err == null) Modifier.graphicsLayer { alpha = controlsAlpha * progress() } else Modifier,
             )
         }
         EdgeBack()

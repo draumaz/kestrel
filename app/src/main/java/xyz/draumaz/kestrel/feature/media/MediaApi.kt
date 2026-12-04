@@ -10,7 +10,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.rememberCoroutineScope
+import xyz.draumaz.kestrel.feature.home.BackSwipeEasing
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
@@ -47,7 +52,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +95,12 @@ import xyz.draumaz.kestrel.nav.ViewerStack
  * Reddit's mp4 copy of the embed (e.g. RedGifs), whose own URL is a web page.
  */
 fun postVideoUrl(p: Post): String {
-    (p.hlsUrl ?: p.fallbackVideoUrl)?.let { return it }
+    (p.hlsUrl ?: p.fallbackVideoUrl)?.let { primary ->
+        // Reddit gives each video several addresses; the players try the others when
+        // this one won't play (#371: an HLS playlist answering 403).
+        VideoFallbacks.remember(primary, listOfNotNull(p.dashUrl, p.fallbackVideoUrl))
+        return primary
+    }
     val direct = resolveVideoUrl(p.url)
     val uri = runCatching { Uri.parse(direct) }.getOrNull()
     if (uri != null && isVideoUrl(uri)) return direct
@@ -122,7 +135,7 @@ fun externalVideoSource(p: Post): String {
  * Opens a video post full-screen. RedGifs clips are resolved to their HD
  * file (with sound) first, falling back to Reddit's silent mp4 copy.
  */
-suspend fun openPostVideo(nav: AppNavigator, post: Post) {
+suspend fun openPostVideo(nav: AppNavigator, post: Post, thumb: String? = null) {
     if (isExternalVideo(post)) {
         nav.openExternal(post.url)
         return
@@ -134,9 +147,16 @@ suspend fun openPostVideo(nav: AppNavigator, post: Post) {
         if (hd != null) {
             src = hd
             download = hd
+        } else {
+            // Say so, rather than leave it looking like the sound is broken (#323).
+            nav.showSnackbar("Couldn't reach RedGifs, so this is Reddit's copy, which has no sound")
         }
     }
-    nav.openVideo(src, title = post.title, downloadUrl = download, externalUrl = post.url)
+    // It grows out of the post's spot (#326), showing its still until the clip plays.
+    nav.openVideo(
+        src, title = post.title, downloadUrl = download, externalUrl = post.url,
+        source = post.id, aspect = previewAspect(post), thumb = thumb ?: post.previewUrl,
+    )
 }
 
 /**
@@ -171,15 +191,18 @@ fun GalleryM3Carousel(images: List<GalleryImage>, modifier: Modifier = Modifier,
             itemSpacing = 8.dp,
             // A fling moves several images, not one: long galleries go quicker.
             flingBehavior = CarouselDefaults.multiBrowseFlingBehavior(state),
-            modifier = Modifier.fillMaxWidth().height(height),
+            // The viewer grows out of the tapped image, and shrinks back into the image it
+            // ends on if it shows, else into the carousel (#319).
+            modifier = Modifier.fillMaxWidth().height(height).mediaSource(revealKey, RoundedCornerShape(corner(28.dp))),
         ) { i ->
             var failed by remember { mutableStateOf(false) }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .mediaSource(revealKey?.let { "$it#$i" }, RoundedCornerShape(corner(28.dp)), inner = { carouselItemDrawInfo.maskRect })
                     .maskClip(RoundedCornerShape(corner(28.dp)))
                     .background(cs.surfaceContainerHighest)
-                    .clickable { nav.openGallery(images, title, i) },
+                    .clickable { nav.openGallery(images, title, i, source = revealKey) },
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
@@ -227,11 +250,12 @@ fun GalleryCarousel(images: List<GalleryImage>, modifier: Modifier = Modifier, t
     val pager = rememberPagerState { images.size }
     val decodeWidth = feedDecodeWidth()
     val sized = if (height != null) modifier.fillMaxWidth().height(height) else modifier.fillMaxWidth().aspectRatio(aspect)
-    Box(sized.clip(shape)) {
+    // The viewer grows out of the card's image and shrinks back into it (#319).
+    Box(sized.mediaSource(revealKey, shape).clip(shape)) {
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { it }) { i ->
             var failed by remember { mutableStateOf(false) }
             Box(
-                Modifier.fillMaxSize().background(cs.surfaceContainerHighest).clickable { nav.openGallery(images, title, i) },
+                Modifier.fillMaxSize().background(cs.surfaceContainerHighest).clickable { nav.openGallery(images, title, i, source = revealKey) },
                 contentAlignment = Alignment.Center,
             ) {
                 // Gallery images are full size (often 12MP photos): decode at
@@ -356,10 +380,22 @@ private fun MediaCover(label: String, labelModifier: Modifier = Modifier, onReve
 /**
  * Feed video: autoplays (muted unless Autoplay with sound) + looping while visible, pauses off-screen; tap = viewer.
  * [page] is the post's link: a RedGifs one plays RedGifs' own file, with sound (#310).
+ * [silent]: a GIF's mp4, which has no sound, so no mute button (#323).
  */
 @Composable
-fun InlineVideo(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier = Modifier, poster: String? = null, page: String? = null) =
-    InlineVideoImpl(url, height, onTap, modifier, poster, page)
+fun InlineVideo(url: String, height: Dp, onTap: () -> Unit, modifier: Modifier = Modifier, poster: String? = null, page: String? = null, silent: Boolean = false) =
+    InlineVideoImpl(url, height, onTap, modifier, poster, page, silent)
+
+/**
+ * Whether [p] plays in its card by itself (with autoplay on and not blurred): a video
+ * Kestrel can play, or a GIF through Reddit's mp4 of it. A GIF used to show one still
+ * frame until tapped (#323).
+ */
+fun playsInline(p: Post): Boolean = when (p.type) {
+    PostType.VIDEO -> !isExternalVideo(p)
+    PostType.GIF -> p.gifMp4Url != null
+    else -> false
+}
 
 /**
  * The open media viewers, drawn over the current screen with a transparent
@@ -373,29 +409,90 @@ fun MediaViewerHost(stack: ViewerStack) {
     val top = stack.entries.lastOrNull { !it.closing }
     // Re-registered whenever a viewer opens, so it outranks any back handler
     // the screen beneath added after app start.
-    key(top?.id) { BackHandler(enabled = top != null) { nav.closeViewer() } }
+    // A back swipe (#332) shrinks it toward where it opened from as the finger moves (or,
+    // when it can't, scales it down a little); letting go closes it from there, cancelling
+    // brings it back. 3-button Back sends no progress, so it just closes.
+    val scope = rememberCoroutineScope()
+    key(top?.id) {
+        PredictiveBackHandler(enabled = top != null) { events ->
+            val entry = top
+            try {
+                events.collect { entry?.back = it.progress }
+                nav.closeViewer()
+            } catch (e: CancellationException) {
+                if (entry != null) scope.launch { animate(entry.back, 0f) { v, _ -> entry.back = v } }
+                throw e
+            }
+        }
+    }
     // The screen beneath stays composed, so pause its inline clip meanwhile.
     val covered = stack.entries.isNotEmpty()
     LaunchedEffect(covered) { app.media.inlinePlayer.setCovered(covered) }
     for (entry in stack.entries) {
         key(entry.id) {
-            // A picture opened from its circle grows out of it and back (#287) instead of fading.
-            val grows = (entry.viewer as? MediaViewer.Image)?.from?.isNotEmpty() == true
+            // A picture opened from its circle (#287), or from its spot in a card, the post or a
+            // comment (#319), grows out of it and back instead of fading: when its spot still
+            // shows (not scrolled away) and, on close, it isn't zoomed in. So do videos and GIFs (#326).
+            val growth = remember(entry.id) {
+                entry.viewer.takeIf { it !is MediaViewer.Feed }?.let { Growth(it) }
+            }
+            val grows = remember(entry.id) { growth?.spot() != null }
+            val closing = entry.closing
+            // After a back swipe that only scaled it down, it fades from there (#332).
+            val growsBack = remember(closing) {
+                if (closing) growth?.let { !it.zoomed && it.spot() != null && (grows || entry.back == 0f) } == true else grows
+            }
+            // A back swipe shrinks it toward its spot when it grew out of it and isn't zoomed in (#332).
+            val backShrinks = { grows && growth?.zoomed == false }
+            val back = { BackSwipeEasing.transform(entry.back) }
+            if (growth != null) {
+                // Its spot is hidden while it grows out and back (a gallery's follows its page), so
+                // the picture never shows twice; a viewer that fades leaves its spot as it is.
+                val moving = if (closing) growsBack else grows
+                LaunchedEffect(moving) {
+                    if (!moving) MediaSources.away = null
+                    else snapshotFlow { growth.page }.collect { MediaSources.away = growth.spotKey() }
+                }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        MediaSources.away = null
+                        MediaSources.awayProgress = { 1f }
+                    }
+                }
+            }
             AnimatedVisibility(
                 visibleState = entry.visibility,
                 enter = if (grows) EnterTransition.None else fadeIn(tween(220)),
-                exit = if (grows) ExitTransition.None else fadeOut(tween(180)),
+                exit = if (growsBack) ExitTransition.None else fadeOut(tween(180)),
             ) {
-                val growth = if (grows) transition.animateFloat(
+                val growing = if (growth != null) transition.animateFloat(
                     transitionSpec = { tween(if (targetState == EnterExitState.Visible) 320 else 260, easing = FastOutSlowInEasing) },
                     label = "grow",
                 ) { if (it == EnterExitState.Visible) 1f else 0f } else null
+                val progress = {
+                    if (growing != null && (if (entry.closing) growsBack else grows)) {
+                        growing.value * (if (backShrinks()) 1f - BackShrink * back() else 1f)
+                    } else 1f
+                }
+                if (growing != null) SideEffect { MediaSources.awayProgress = { growing.value } }
                 // Swallows touches the viewer doesn't use, so they never reach the screen beneath.
-                Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        // A back swipe that can't shrink it into its spot scales it down a little (#332).
+                        .graphicsLayer {
+                            val b = back()
+                            if (b > 0f && !(growing != null && backShrinks())) {
+                                scaleX = 1f - BackScale * b
+                                scaleY = 1f - BackScale * b
+                            }
+                        }
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                ) {
                     when (val v = entry.viewer) {
-                        is MediaViewer.Image -> ImageViewer(v, progress = { growth?.value ?: 1f })
-                        is MediaViewer.Gallery -> GalleryViewer(v)
-                        is MediaViewer.Video -> VideoViewer(v)
+                        is MediaViewer.Image -> ImageViewer(v, progress, growth)
+                        is MediaViewer.Gallery -> GalleryViewer(v, progress, growth)
+                        is MediaViewer.Video -> VideoViewer(v, progress, growth)
                         is MediaViewer.Feed -> FeedMediaBrowser(v)
                     }
                 }
@@ -406,6 +503,12 @@ fun MediaViewerHost(stack: ViewerStack) {
         }
     }
 }
+
+/** How far toward its spot a full back swipe shrinks a viewer that grew out of it (#332). */
+private const val BackShrink = 0.5f
+
+/** How much a full back swipe scales down a viewer that can't shrink into its spot (#332). */
+private const val BackScale = 0.1f
 
 /** Spoiler / NSFW posts revealed this session, by post id: one reveal covers the feed card and the post page. */
 object RevealedMedia {

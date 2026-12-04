@@ -1,16 +1,24 @@
 package xyz.draumaz.kestrel.feature.home
 
 import xyz.draumaz.kestrel.ui.SearchIcon
+import xyz.draumaz.kestrel.settings.ThemeMode
+import xyz.draumaz.kestrel.feature.feed.PanelSwitch
+import xyz.draumaz.kestrel.feature.feed.showingDark
 import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.key
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.ExperimentalMaterial3Api
+import xyz.draumaz.kestrel.ui.ModalBottomSheet
 import xyz.draumaz.kestrel.feature.feed.Async
-import xyz.draumaz.kestrel.feature.feed.FeedChip
+import xyz.draumaz.kestrel.feature.feed.MenuGroup
+import xyz.draumaz.kestrel.feature.feed.MenuLabel
+import xyz.draumaz.kestrel.feature.feed.TapGuard
 import xyz.draumaz.kestrel.feature.feed.owner
+import xyz.draumaz.kestrel.model.SubredditIcons
+import xyz.draumaz.kestrel.ui.Overlays
 import xyz.draumaz.kestrel.model.Multireddit
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.ui.subredditName
@@ -19,10 +27,10 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import xyz.draumaz.kestrel.feature.feed.openMediaBrowser
 import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.feature.feed.FabScroll
+import xyz.draumaz.kestrel.feature.feed.rememberFabScroll
 import xyz.draumaz.kestrel.feature.feed.FeedFab
 import xyz.draumaz.kestrel.settings.HomeFab
 import xyz.draumaz.kestrel.settings.postsTabKey
-import xyz.draumaz.kestrel.feature.feed.rememberFabScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,10 +52,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.PostAdd
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
@@ -133,8 +139,8 @@ internal fun FrontpageTab(selected: Boolean) {
     val expandable = settings.topBarMode == TopBarMode.EXPANDABLE
 
     // Settings › Feed › Favorites on Home (#311): your favorite custom feeds and communities
-    // as a second row of chips. One shows here in place of the feed, which keeps its place
-    // for when you come back to it (its own chip, or Back).
+    // in a picker under the title's ▾ (#333; was a second row of chips). One shows here in
+    // place of the feed, which keeps its place for when you come back to it (its own row, or Back).
     val signedIn = username.isNotEmpty() && app.session.session?.anonymous == false
     val favorites = if (settings.favoritesOnHome && signedIn) rememberHomeFavorites() else emptyList()
     var favKey by rememberSaveable(username) { mutableStateOf<String?>(null) }
@@ -149,6 +155,10 @@ internal fun FrontpageTab(selected: Boolean) {
     val listState = if (fav == null) homeListState else key(fav.key) { rememberFeedListState() }
     BackHandler(enabled = selected && fav != null) { favKey = null }
     val scope = rememberCoroutineScope()
+    // The title's ▾ (#333): Home or one of the favorites; "" from the sheet is Home.
+    val pickFeed: (() -> Unit)? = if (favorites.isEmpty()) null else ({
+        scope.launch { showFavoritesSheet(mainTitle, favorites, fav?.key)?.let { favKey = it.ifEmpty { null } } }
+    })
     val bar = rememberHidingBar(listState)
 
     val fab = rememberFabScroll()
@@ -180,11 +190,32 @@ internal fun FrontpageTab(selected: Boolean) {
             Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-            )
+            if (pickFeed == null) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            } else {
+                // The title with a ▾, as Profile's name (#144): Home or a favorite (#333).
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClickLabel = "Choose what Home shows", onClick = pickFeed),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title,
+                        Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, tint = cs.onSurfaceVariant)
+                }
+            }
             if (fav == null && !homeOn && forYou) {
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -216,9 +247,7 @@ internal fun FrontpageTab(selected: Boolean) {
             hideReadRequests = hideReadRequests,
             // Right under the bar when it's fully out, off the top when it's gone.
             floatingChipsY = if (!settings.floatingChips) null else bar::chipsY,
-            feedRow = if (favorites.isEmpty()) null else { outline ->
-                FavoritesRow(mainTitle, favorites, fav?.key, outline) { favKey = it }
-            },
+            onFloatingChipsHeight = { bar.chipsHeight = it },
         ) }
         if (expandable) HidingTopBar(bar, Modifier.statusBarsPadding()) {
             CollapsingTitleBar(
@@ -228,6 +257,7 @@ internal fun FrontpageTab(selected: Boolean) {
                 hasNavigation = LocalSideBar.current != null,
                 underStatusBar = false,
                 navigation = { SideBarButton() },
+                onTitleClick = pickFeed,
             ) {
                 IconButton(onClick = { nav.push(Route.Search()) }, modifier = searchSource) { Icon(SearchIcon, "Search") }
                 IconButton(onClick = { showFloatingToolbar(nav, username, { openMediaBrowser(nav, feedKey, listState) }) }) {
@@ -429,7 +459,14 @@ internal fun showFloatingToolbar(nav: AppNavigator, username: String, onBrowseMe
             compact = compact,
             onSearch = { close { nav.push(Route.Search()) } },
             onNewPost = { close { nav.push(Route.Submit()) } },
-            onProfile = { close { nav.push(Route.User(username)) } },
+            // The Profile tab (always one of the tabs), at its top and showing your profile,
+            // rather than a second copy of your page pushed over this one.
+            onProfile = {
+                close {
+                    app.feed.tabReselect(3).value++
+                    nav.openTabFromSideBar(3)
+                }
+            },
             onSettings = { close { nav.push(Route.Settings) } },
             // Only a feed has media to browse: not on Explore (#172).
             onBrowseMedia = onBrowseMedia?.let { { close(it) } },
@@ -460,6 +497,7 @@ private fun ToolbarPanel(
     // The panel's rows: Your profile needs an account, and two half-width buttons
     // next to each other share a row (New post / Settings, Your profile / Settings).
     val signedIn = app.session.session?.anonymous == false
+    val dark = showingDark(settings.themeMode)
     val rows = mutableListOf<MutableList<TopBarMenuItem>>()
     for (e in settings.topBarMenu(if (compact) TopBarMode.FULL else TopBarMode.EXPANDABLE)) {
         if (!e.shown || (e.item == TopBarMenuItem.PROFILE && !signedIn) || (e.item == TopBarMenuItem.BROWSE_MEDIA && onBrowseMedia == null)) continue
@@ -521,18 +559,29 @@ private fun ToolbarPanel(
                             fontWeight = FontWeight.SemiBold,
                             color = cs.primary,
                         )
-                        // Four to a row, so seven layouts keep readable labels (#284).
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { PostDisplay.entries.chunked(4).forEach { all ->
+                        // Four to a row, so seven layouts keep readable labels (#284). One connected
+                        // group (#357): only the group's own four corners are round, every inner
+                        // corner small, rows as close as columns; a short last row fills the width.
+                        val layoutRows = PostDisplay.entries.chunked(4)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { layoutRows.forEachIndexed { r, all ->
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             all.forEachIndexed { i, d ->
-                                val start = if (i == 0) 20.dp else PanelInner
-                                val end = if (i == all.lastIndex) 20.dp else PanelInner
+                                val firstRow = r == 0
+                                val lastRow = r == layoutRows.lastIndex
+                                val outer = 20.dp
                                 val on = d == settings.postDisplay
                                 Column(
                                     Modifier
                                         .weight(1f)
                                         .height(76.dp)
-                                        .clip(RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end))
+                                        .clip(
+                                            RoundedCornerShape(
+                                                topStart = if (firstRow && i == 0) outer else PanelInner,
+                                                topEnd = if (firstRow && i == all.lastIndex) outer else PanelInner,
+                                                bottomStart = if (lastRow && i == 0) outer else PanelInner,
+                                                bottomEnd = if (lastRow && i == all.lastIndex) outer else PanelInner,
+                                            ),
+                                        )
                                         .background(if (on) cs.primary else cs.surfaceContainerHighest)
                                         // Pick-one for screen readers: "Calm, selected".
                                         .selectable(selected = on, role = Role.RadioButton) { app.settings.setPostDisplay(d) }
@@ -546,26 +595,16 @@ private fun ToolbarPanel(
                                     Text(d.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            // A short last row keeps its buttons the same width as the others.
-                            repeat(4 - all.size) { Spacer(Modifier.weight(1f)) }
                         }
                         } }
                     }
-                    TopBarMenuItem.AUTOPLAY -> Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(shape(0))
-                            .background(seg)
-                            .toggleable(value = settings.autoplayMedia, role = Role.Switch) { app.settings.setAutoplayMedia(it) }
-                            .padding(horizontal = 16.dp)
-                            .height(60.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.PlayCircleOutline, null, tint = cs.onSurfaceVariant)
-                        Spacer(Modifier.width(14.dp))
-                        Text("Autoplay media", Modifier.weight(1f), fontSize = 16.sp)
-                        Switch(thumbContent = switchThumb(settings.autoplayMedia), checked = settings.autoplayMedia, onCheckedChange = null)
-                    }
+                    TopBarMenuItem.AUTOPLAY ->
+                        PanelSwitch(row[0].icon, row[0].label, settings.autoplayMedia, shape(0)) { app.settings.setAutoplayMedia(it) }
+                    // Light or dark, from what's showing now (System flips to the other one) (#370).
+                    TopBarMenuItem.DARK_MODE ->
+                        PanelSwitch(row[0].icon, row[0].label, dark, shape(0)) { app.settings.setThemeMode(if (it) ThemeMode.DARK else ThemeMode.LIGHT) }
+                    TopBarMenuItem.HIDE_READ ->
+                        PanelSwitch(row[0].icon, row[0].label, settings.hideReadPosts, shape(0)) { app.settings.setHideReadPosts(it) }
                     else -> {}
                 }
             }
@@ -583,14 +622,14 @@ private fun blendSubtitle(state: xyz.draumaz.kestrel.feature.foryou.RedditHomeEn
     null -> "Your Reddit Home + For You · Beta"
 }
 
-/** One of Home's favorites (#311): a custom feed or a community, and its feed key. */
+/** One of Home's favorites (#311): a custom feed or a community, its feed key and picture. */
 @androidx.compose.runtime.Immutable
-internal data class HomeFavorite(val key: String, val name: String, val multi: Boolean)
+internal data class HomeFavorite(val key: String, val name: String, val multi: Boolean, val icon: String? = null)
 
-/** Your favorite custom feeds, then your favorite communities (not profiles), for Home's row (#311). */
+/** Your favorite custom feeds, then your favorite communities (not profiles), for Home's picker (#311, #333). */
 internal fun homeFavorites(multis: List<Multireddit>, subs: List<Subreddit>, owner: (Multireddit) -> String): List<HomeFavorite> =
-    multis.filter { it.isFavorited }.map { HomeFavorite("m::${owner(it)}::${it.name}", it.displayName, multi = true) } +
-        subs.filter { it.userHasFavorited && !it.name.startsWith("u_") }.map { HomeFavorite(it.name, it.name, multi = false) }
+    multis.filter { it.isFavorited }.map { HomeFavorite("m::${owner(it)}::${it.name}", it.displayName, multi = true, icon = it.iconUrl) } +
+        subs.filter { it.userHasFavorited && !it.name.startsWith("u_") }.map { HomeFavorite(it.name, it.name, multi = false, icon = it.iconUrl) }
 
 private fun favoriteLabel(f: HomeFavorite): String = if (f.multi) f.name else subredditName("r/${f.name}")
 
@@ -614,15 +653,37 @@ private fun rememberHomeFavorites(): List<HomeFavorite> {
     }
 }
 
-/** Home's second row (#311): the feed itself, then each favorite. */
-@Composable
-private fun FavoritesRow(mainTitle: String, favorites: List<HomeFavorite>, selected: String?, outline: Float, onPick: (String?) -> Unit) {
-    LazyRow(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        contentPadding = PaddingValues(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "") { FeedChip(mainTitle, selected == null, outline) { onPick(null) } }
-        items(favorites, key = { it.key }) { f -> FeedChip(favoriteLabel(f), f.key == selected, outline) { onPick(f.key) } }
+/**
+ * The title's picker (#333, was a second row of chips): the feed itself, then each favorite,
+ * the one shown tinted, as Profile's accounts (#144). Returns the pick's key ("" for the
+ * feed), or null when dismissed.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private suspend fun showFavoritesSheet(mainTitle: String, favorites: List<HomeFavorite>, selected: String?): String? =
+    Overlays.show { done ->
+        val cs = MaterialTheme.colorScheme
+        ModalBottomSheet(onDismissRequest = { done(null) }) {
+            TapGuard {
+                Column(Modifier.navigationBarsPadding()) {
+                    MenuLabel("Show on Home")
+                    MenuGroup {
+                        item(mainTitle, Icons.Rounded.Home, selected = selected == null) { done("") }
+                        for (f in favorites) {
+                            item(
+                                favoriteLabel(f),
+                                selected = f.key == selected,
+                                leading = {
+                                    LetterAvatar(
+                                        f.name, 36.dp, cs.secondaryContainer, cs.onSecondaryContainer,
+                                        imageUrl = f.icon ?: if (f.multi) null else SubredditIcons.icon(f.name),
+                                        fontSize = 15.sp,
+                                    )
+                                },
+                            ) { done(f.key) }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
     }
-}

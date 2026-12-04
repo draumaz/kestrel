@@ -4,6 +4,8 @@ import xyz.draumaz.kestrel.core.Analytics
 import xyz.draumaz.kestrel.core.storage.Prefs
 import xyz.draumaz.kestrel.data.PostSort
 import xyz.draumaz.kestrel.data.TopTime
+import xyz.draumaz.kestrel.feature.post.SummaryPrompt
+import xyz.draumaz.kestrel.feature.post.SummaryPrompts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -35,6 +37,7 @@ class SettingsStore(private val p: Prefs) {
             voteEdge = b("voteEdge", d.voteEdge),
             voteGlow = b("voteGlow", d.voteGlow),
             commentAvatars = b("commentAvatars", d.commentAvatars),
+            commentAvatarsHidden = b("commentAvatarsHidden", d.commentAvatarsHidden),
             autoTranslate = b("autoTranslate", d.autoTranslate),
             translateSecondLanguage = p.getString("translateSecondLanguage") ?: d.translateSecondLanguage,
             translateService = p.getString("translateService") ?: d.translateService,
@@ -45,11 +48,16 @@ class SettingsStore(private val p: Prefs) {
             hideReadPosts = b("hideReadPosts", d.hideReadPosts),
             hideReadInSubreddits = b("hideReadInSubreddits", d.hideReadInSubreddits),
             recentSubsByVisits = b("recentSubredditsByVisits", d.recentSubsByVisits),
+            recentSubsShown = (p.getInt("recentSubredditsShown") ?: d.recentSubsShown).coerceAtLeast(0),
             dimReadTextOnly = b("dimReadTextOnly", d.dimReadTextOnly),
             dimRead = b("dimRead", d.dimRead),
             subredditIcons = b("subredditIcons", d.subredditIcons),
+            subredditIconsHidden = b("subredditIconsHidden", d.subredditIconsHidden),
+            postFlairs = b("postFlairs", d.postFlairs),
             postAvatars = b("postAvatars", d.postAvatars),
             subredditPrefix = b("subredditPrefix", d.subredditPrefix),
+            postJoinButton = b("postJoinButton", d.postJoinButton),
+            miniThumbLeft = b("miniThumbLeft", d.miniThumbLeft),
             sideBarUserPrefix = b("sideBarUserPrefix", d.sideBarUserPrefix),
             markReadOnScroll = b("markReadOnScroll", d.markReadOnScroll),
             swipePostStart = SwipeAction.parse(p.getString("swipePostStart"), SwipeAction.UPVOTE),
@@ -58,6 +66,10 @@ class SettingsStore(private val p: Prefs) {
             swipeCommentEnd = SwipeAction.parse(p.getString("swipeCommentEnd"), SwipeAction.DOWNVOTE),
             seedColor = p.getLong("seedColor")?.and(0xFFFFFFFFL) ?: d.seedColor,
             customSeedColor = p.getLong("customSeedColor")?.and(0xFFFFFFFFL),
+            separateDarkColors = b("separateDarkColors", d.separateDarkColors),
+            darkUseDynamicColor = b("darkUseDynamicColor", d.darkUseDynamicColor),
+            darkPaletteStyle = idx(PaletteStyle.entries.toTypedArray(), "darkPaletteStyle", d.darkPaletteStyle),
+            darkSeedColor = p.getLong("darkSeedColor")?.and(0xFFFFFFFFL) ?: d.darkSeedColor,
             blurNsfw = b("blurNsfw", d.blurNsfw),
             defaultSort = idx(PostSort.entries.toTypedArray(), "defaultSort", d.defaultSort),
             subredditSorts = p.getStringList("subredditSorts").orEmpty().mapNotNull { row ->
@@ -69,6 +81,7 @@ class SettingsStore(private val p: Prefs) {
             defaultCommentSort = p.getString("defaultCommentSort") ?: d.defaultCommentSort,
             postDisplay = idx(PostDisplay.entries.toTypedArray(), "postDisplay", d.postDisplay),
             postTextLines = p.getInt("postTextLines") ?: d.postTextLines,
+            postTitleWeight = (p.getInt("postTitleWeight") ?: d.postTitleWeight).takeIf { it in 0..2 } ?: 0,
             commentStyle = idx(CommentStyle.entries.toTypedArray(), "commentStyle", d.commentStyle),
             swipeActions = b("swipeActions", d.swipeActions),
             floatingChips = b("floatingChips", d.floatingChips),
@@ -119,10 +132,12 @@ class SettingsStore(private val p: Prefs) {
             titleTextScale = (p.getDouble("titleTextScale") ?: d.titleTextScale).coerceIn(0.8, 1.6),
             postTextScale = (p.getDouble("postTextScale") ?: d.postTextScale).coerceIn(0.8, 1.6),
             commentTextScale = (p.getDouble("commentTextScale") ?: d.commentTextScale).coerceIn(0.8, 1.6),
+            postPageTitleTextScale = (p.getDouble("postPageTitleTextScale") ?: d.postPageTitleTextScale).coerceIn(0.6, 1.4),
             autoplayMedia = b("autoplayMedia", d.autoplayMedia),
             autoplayWifiOnly = b("autoplayWifiOnly", d.autoplayWifiOnly),
             autoplaySound = b("autoplaySound", d.autoplaySound),
             viewerMuted = b("viewerMuted", d.viewerMuted),
+            viewerControlsHidden = b("viewerControlsHidden", d.viewerControlsHidden),
             loopVideos = b("loopVideos", d.loopVideos),
             feedGalleryCarousel = b("feedGalleryCarousel", d.feedGalleryCarousel),
             showApiUsage = b("showApiUsage", d.showApiUsage),
@@ -147,10 +162,12 @@ class SettingsStore(private val p: Prefs) {
             } ?: d.topBarMode,
             headerHeight = idx(HeaderHeight.entries.toTypedArray(), "headerHeight", d.headerHeight),
             cornerRoundness = idx(CornerRoundness.entries.toTypedArray(), "cornerRoundness", d.cornerRoundness),
+            commentCornerRoundness = idx(CornerRoundness.entries.toTypedArray(), "commentCornerRoundness", d.commentCornerRoundness),
             topBarMenuExpandable = TopBarMenuItem.parse(p.getStringList(TopBarMenuItem.prefsKey(TopBarMode.EXPANDABLE)), TopBarMode.EXPANDABLE),
             topBarMenuFull = TopBarMenuItem.parse(p.getStringList(TopBarMenuItem.prefsKey(TopBarMode.FULL)), TopBarMode.FULL),
             navLabels = b("navLabels", d.navLabels),
             inboxInProfile = b("inboxInProfile", d.inboxInProfile),
+            savedInProfile = b("savedInProfile", d.savedInProfile),
             navStyle = (p.getInt("navStyle") ?: d.navStyle).coerceIn(0, 2),
             sideBarItems = SideBarItem.parse(p.getStringList(SideBarItem.PREFS_KEY)),
             exploreSections = ExploreSection.parse(p.getStringList(ExploreSection.PREFS_KEY)),
@@ -160,6 +177,8 @@ class SettingsStore(private val p: Prefs) {
             backLeavesApp = b("backLeavesApp", d.backLeavesApp),
             aiModel = p.getString("aiModel") ?: d.aiModel,
             aiSummaryStyle = p.getInt("aiSummaryStyle") ?: d.aiSummaryStyle,
+            aiPrompts = SummaryPrompts.parse(p.getString(SummaryPrompts.PREFS_KEY)),
+            aiSummaryPrompt = p.getString(SummaryPrompts.SELECTED_KEY) ?: d.aiSummaryPrompt,
             aiSummaryLanguage = p.getString("aiSummaryLanguage") ?: d.aiSummaryLanguage,
             aiMaxChars = p.getInt("aiMaxChars") ?: d.aiMaxChars,
             aiUseCustomUrl = b("aiUseCustomUrl", d.aiUseCustomUrl),
@@ -186,6 +205,29 @@ class SettingsStore(private val p: Prefs) {
         set { it.copy(customSeedColor = argb) }
         setSeedColor(argb)
     }
+    /**
+     * "Different colours in dark mode" (#356). Turned on the first time, dark mode starts
+     * from the current colours, so nothing changes until one is picked for it.
+     */
+    fun setSeparateDarkColors(v: Boolean) {
+        if (v && p.getLong("darkSeedColor") == null) {
+            val s = value
+            setDarkUseDynamicColor(s.useDynamicColor)
+            setDarkPaletteStyle(s.paletteStyle)
+            setDarkSeedColor(s.seedColor)
+        }
+        p.setBool("separateDarkColors", v)
+        set { it.copy(separateDarkColors = v) }
+    }
+    fun setDarkUseDynamicColor(v: Boolean) { p.setBool("darkUseDynamicColor", v); set { it.copy(darkUseDynamicColor = v) } }
+    fun setDarkPaletteStyle(v: PaletteStyle) { p.setInt("darkPaletteStyle", v.ordinal); set { it.copy(darkPaletteStyle = v) } }
+    fun setDarkSeedColor(argb: Long) { p.setLong("darkSeedColor", argb); set { it.copy(darkSeedColor = argb) } }
+    /** A Custom colour for dark mode: kept on the same Custom swatch as light mode's. */
+    fun setDarkCustomSeedColor(argb: Long) {
+        p.setLong("customSeedColor", argb)
+        set { it.copy(customSeedColor = argb) }
+        setDarkSeedColor(argb)
+    }
     fun setBlurNsfw(v: Boolean) { p.setBool("blurNsfw", v); set { it.copy(blurNsfw = v) } }
     fun setDefaultSort(v: PostSort) { p.setInt("defaultSort", v.ordinal); set { it.copy(defaultSort = v) } }
     /** [v] null: [name] goes back to following the default sort. */
@@ -198,6 +240,7 @@ class SettingsStore(private val p: Prefs) {
     fun setDefaultCommentSort(v: String) { p.setString("defaultCommentSort", v); set { it.copy(defaultCommentSort = v) } }
     fun setPostDisplay(v: PostDisplay) { p.setInt("postDisplay", v.ordinal); set { it.copy(postDisplay = v) } }
     fun setPostTextLines(v: Int) { p.setInt("postTextLines", v); set { it.copy(postTextLines = v) } }
+    fun setPostTitleWeight(v: Int) { p.setInt("postTitleWeight", v); set { it.copy(postTitleWeight = v) } }
     fun setCommentStyle(v: CommentStyle) { p.setInt("commentStyle", v.ordinal); set { it.copy(commentStyle = v) } }
     fun setSwipeActions(v: Boolean) { p.setBool("swipeActions", v); set { it.copy(swipeActions = v) } }
     fun setFloatingChips(v: Boolean) { p.setBool("floatingChips", v); set { it.copy(floatingChips = v) } }
@@ -265,6 +308,7 @@ class SettingsStore(private val p: Prefs) {
     fun setHideReadPosts(v: Boolean) { p.setBool("hideReadPosts", v); set { it.copy(hideReadPosts = v) } }
     fun setHideReadInSubreddits(v: Boolean) { p.setBool("hideReadInSubreddits", v); set { it.copy(hideReadInSubreddits = v) } }
     fun setRecentSubsByVisits(v: Boolean) { p.setBool("recentSubredditsByVisits", v); set { it.copy(recentSubsByVisits = v) } }
+    fun setRecentSubsShown(v: Int) { p.setInt("recentSubredditsShown", v); set { it.copy(recentSubsShown = v) } }
     /** Off leaves `dimReadTextOnly` as it was, so turning dimming back on restores the old choice. */
     fun setReadDim(v: ReadDim) {
         p.setBool("dimRead", v != ReadDim.OFF)
@@ -272,7 +316,11 @@ class SettingsStore(private val p: Prefs) {
         set { it.copy(dimRead = v != ReadDim.OFF, dimReadTextOnly = if (v == ReadDim.OFF) it.dimReadTextOnly else v == ReadDim.TEXT) }
     }
     fun setSubredditIcons(v: Boolean) { p.setBool("subredditIcons", v); set { it.copy(subredditIcons = v) } }
+    fun setSubredditIconsHidden(v: Boolean) { p.setBool("subredditIconsHidden", v); set { it.copy(subredditIconsHidden = v) } }
+    fun setPostFlairs(v: Boolean) { p.setBool("postFlairs", v); set { it.copy(postFlairs = v) } }
     fun setPostAvatars(v: Boolean) { p.setBool("postAvatars", v); set { it.copy(postAvatars = v) } }
+    fun setPostJoinButton(v: Boolean) { p.setBool("postJoinButton", v); set { it.copy(postJoinButton = v) } }
+    fun setMiniThumbLeft(v: Boolean) { p.setBool("miniThumbLeft", v); set { it.copy(miniThumbLeft = v) } }
     fun setSubredditPrefix(v: Boolean) { p.setBool("subredditPrefix", v); set { it.copy(subredditPrefix = v) } }
     fun setSideBarUserPrefix(v: Boolean) { p.setBool("sideBarUserPrefix", v); set { it.copy(sideBarUserPrefix = v) } }
     fun setMarkReadOnScroll(v: Boolean) { p.setBool("markReadOnScroll", v); set { it.copy(markReadOnScroll = v) } }
@@ -296,6 +344,7 @@ class SettingsStore(private val p: Prefs) {
     fun setVoteEdge(v: Boolean) { p.setBool("voteEdge", v); set { it.copy(voteEdge = v) } }
     fun setVoteGlow(v: Boolean) { p.setBool("voteGlow", v); set { it.copy(voteGlow = v) } }
     fun setCommentAvatars(v: Boolean) { p.setBool("commentAvatars", v); set { it.copy(commentAvatars = v) } }
+    fun setCommentAvatarsHidden(v: Boolean) { p.setBool("commentAvatarsHidden", v); set { it.copy(commentAvatarsHidden = v) } }
     fun setAutoTranslate(v: Boolean) { p.setBool("autoTranslate", v); set { it.copy(autoTranslate = v) } }
     fun setTranslateSecondLanguage(v: String) { p.setString("translateSecondLanguage", v); set { it.copy(translateSecondLanguage = v) } }
     fun setTranslateService(v: String) { p.setString("translateService", v); set { it.copy(translateService = v) } }
@@ -320,11 +369,12 @@ class SettingsStore(private val p: Prefs) {
     fun setTitleTextScale(v: Double) { p.setDouble("titleTextScale", v); set { it.copy(titleTextScale = v) } }
     fun setPostTextScale(v: Double) { p.setDouble("postTextScale", v); set { it.copy(postTextScale = v) } }
     fun setCommentTextScale(v: Double) { p.setDouble("commentTextScale", v); set { it.copy(commentTextScale = v) } }
+    fun setPostPageTitleTextScale(v: Double) { p.setDouble("postPageTitleTextScale", v); set { it.copy(postPageTitleTextScale = v) } }
 
     /** All text sizes back to normal: the app's and the three on top of it. */
     fun resetTextScales() {
-        for (k in listOf("textScale", "titleTextScale", "postTextScale", "commentTextScale")) p.remove(k)
-        set { it.copy(textScale = 1.0, titleTextScale = 1.0, postTextScale = 1.0, commentTextScale = 1.0) }
+        for (k in listOf("textScale", "titleTextScale", "postTextScale", "commentTextScale", "postPageTitleTextScale")) p.remove(k)
+        set { it.copy(textScale = 1.0, titleTextScale = 1.0, postTextScale = 1.0, commentTextScale = 1.0, postPageTitleTextScale = 1.0) }
     }
     fun setAutoplayMedia(v: Boolean) { p.setBool("autoplayMedia", v); set { it.copy(autoplayMedia = v) } }
 
@@ -338,6 +388,7 @@ class SettingsStore(private val p: Prefs) {
     }
     fun setAutoplaySound(v: Boolean) { p.setBool("autoplaySound", v); set { it.copy(autoplaySound = v) } }
     fun setViewerMuted(v: Boolean) { p.setBool("viewerMuted", v); set { it.copy(viewerMuted = v) } }
+    fun setViewerControlsHidden(v: Boolean) { p.setBool("viewerControlsHidden", v); set { it.copy(viewerControlsHidden = v) } }
     fun setLoopVideos(v: Boolean) { p.setBool("loopVideos", v); set { it.copy(loopVideos = v) } }
     fun setFeedGalleryCarousel(v: Boolean) { p.setBool("feedGalleryCarousel", v); set { it.copy(feedGalleryCarousel = v) } }
     fun setShowApiUsage(v: Boolean) { p.setBool("showApiUsage", v); set { it.copy(showApiUsage = v) } }
@@ -356,6 +407,7 @@ class SettingsStore(private val p: Prefs) {
     fun setResumeThreads(v: Boolean) { p.setBool("resumeThreads", v); set { it.copy(resumeThreads = v) } }
     fun setHeaderHeight(v: HeaderHeight) { p.setInt("headerHeight", v.ordinal); set { it.copy(headerHeight = v) } }
     fun setCornerRoundness(v: CornerRoundness) { p.setInt("cornerRoundness", v.ordinal); set { it.copy(cornerRoundness = v) } }
+    fun setCommentCornerRoundness(v: CornerRoundness) { p.setInt("commentCornerRoundness", v.ordinal); set { it.copy(commentCornerRoundness = v) } }
     fun setTopBarMode(v: TopBarMode) { p.setInt("topBarMode", v.ordinal); set { it.copy(topBarMode = v) } }
     /** [entries] null: back to the default panel (and whatever buttons later versions add to it). */
     fun setTopBarMenu(mode: TopBarMode, entries: List<TopBarMenuEntry>?) {
@@ -366,6 +418,7 @@ class SettingsStore(private val p: Prefs) {
     }
     fun setNavLabels(v: Boolean) { p.setBool("navLabels", v); set { it.copy(navLabels = v) } }
     fun setInboxInProfile(v: Boolean) { p.setBool("inboxInProfile", v); set { it.copy(inboxInProfile = v) } }
+    fun setSavedInProfile(v: Boolean) { p.setBool("savedInProfile", v); set { it.copy(savedInProfile = v) } }
     fun setNavStyle(v: Int) { p.setInt("navStyle", v); set { it.copy(navStyle = v) } }
     /** [entries] null: back to the default side bar (and whatever entries later versions add to it). */
     fun setSideBarItems(entries: List<SideBarEntry>?) {
@@ -382,7 +435,23 @@ class SettingsStore(private val p: Prefs) {
     fun setBackScrollsToTop(v: Boolean) { p.setBool("backScrollsToTop", v); set { it.copy(backScrollsToTop = v) } }
     fun setBackLeavesApp(v: Boolean) { p.setBool("backLeavesApp", v); set { it.copy(backLeavesApp = v) } }
     fun setAiModel(v: String) { p.setString("aiModel", v); set { it.copy(aiModel = v) } }
-    fun setAiSummaryStyle(v: Int) { p.setInt("aiSummaryStyle", v); set { it.copy(aiSummaryStyle = v) } }
+    /** A built-in style; it replaces an own prompt in use. */
+    fun setAiSummaryStyle(v: Int) {
+        p.setInt("aiSummaryStyle", v)
+        p.setString(SummaryPrompts.SELECTED_KEY, "")
+        set { it.copy(aiSummaryStyle = v, aiSummaryPrompt = "") }
+    }
+
+    /** One of the own prompts (by id) for summaries. */
+    fun setAiSummaryPrompt(id: String) { p.setString(SummaryPrompts.SELECTED_KEY, id); set { it.copy(aiSummaryPrompt = id) } }
+
+    /** The own prompts; one in use that's gone hands back to the built-in style. */
+    fun setAiPrompts(v: List<SummaryPrompt>) {
+        p.setString(SummaryPrompts.PREFS_KEY, SummaryPrompts.encode(v))
+        val selected = value.aiSummaryPrompt
+        if (selected.isNotEmpty() && v.none { it.id == selected }) p.setString(SummaryPrompts.SELECTED_KEY, "")
+        set { s -> s.copy(aiPrompts = v, aiSummaryPrompt = if (v.any { it.id == s.aiSummaryPrompt }) s.aiSummaryPrompt else "") }
+    }
     fun setAiSummaryLanguage(v: String) { p.setString("aiSummaryLanguage", v); set { it.copy(aiSummaryLanguage = v) } }
     fun setAiMaxChars(v: Int) { p.setInt("aiMaxChars", v); set { it.copy(aiMaxChars = v) } }
     fun setAiUseCustomUrl(v: Boolean) { p.setBool("aiUseCustomUrl", v); set { it.copy(aiUseCustomUrl = v) } }

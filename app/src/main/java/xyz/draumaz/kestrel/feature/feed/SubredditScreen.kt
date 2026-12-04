@@ -54,6 +54,7 @@ import xyz.draumaz.kestrel.nav.searchMorphSource
 import xyz.draumaz.kestrel.nav.searchMorphSourceText
 import xyz.draumaz.kestrel.feature.home.SideBarButton
 import xyz.draumaz.kestrel.feature.home.LocalSideBar
+import xyz.draumaz.kestrel.feature.home.LocalTabShown
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.lerp
@@ -67,7 +68,7 @@ import xyz.draumaz.kestrel.feature.media.opensPicture
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -155,6 +156,7 @@ import xyz.draumaz.kestrel.settings.SubredditSort
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
+import androidx.compose.material.icons.outlined.Settings
 import xyz.draumaz.kestrel.ui.Overlays
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -244,7 +246,10 @@ fun SubredditScreen(name: String) {
                 if (anonymous || name.lowercase() in setOf("all", "popular")) null
                 else MenuAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to a custom feed") { scope.launch { showAddToCustomFeed(name) } },
                 MenuAction(Icons.Outlined.Share, "Share") { nav.share("https://reddit.com/r/$name") },
+                // Settings without leaving the community (#380).
+                MenuAction(Icons.Outlined.Settings, "Settings") { nav.push(Route.Settings) },
             ),
+            quickSwitches = true,
         )
     }
     Scaffold(
@@ -295,6 +300,7 @@ fun SubredditScreen(name: String) {
                     }
                 },
                 floatingChipsY = if (!settings.floatingChips) null else bar::chipsY,
+                onFloatingChipsHeight = { bar.chipsHeight = it },
             )
             // Above the floating button, in the theme's inverse colours (#277).
             AnimatedVisibility(
@@ -424,6 +430,7 @@ private val BIG_PICTURE = 112.dp
  * with the name under it, both sliding into the bar the same way. [trailing] is the + / ✓
  * by the name (enabled while it shows); [onName] puts a ▾ after the name (your accounts).
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun BannerHeaderBar(
     state: CollapsingTitle,
@@ -440,7 +447,9 @@ internal fun BannerHeaderBar(
     val cs = MaterialTheme.colorScheme
     val p = state.progress
     val centered = band == null
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // The status bar's height even while a media viewer hides it: the header mustn't move
+    // under the viewer, or a picture closing back into it lands in the wrong place (#318).
+    val top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     // A light banner gets dark icons, on it and in the status bar (#268); a picture's
     // lightness is known once it's loaded, the band's until then.
     var imageLight by remember(bannerUrl) { mutableStateOf<Boolean?>(null) }
@@ -662,7 +671,8 @@ internal fun BannerStatusBar(light: Boolean, shown: () -> Boolean) {
     // Only while this page is the one showing: a page under another, or leaving, lets go.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val resumed by lifecycle.currentStateFlow.collectAsState()
-    val active = resumed.isAtLeast(Lifecycle.State.RESUMED)
+    // Its home tab showing, too: a tab left for another stays resumed (#328).
+    val active = resumed.isAtLeast(Lifecycle.State.RESUMED) && LocalTabShown.current
     val owner = remember { Any() }
     LaunchedEffect(open, light, active, theme) {
         if (controller == null) return@LaunchedEffect

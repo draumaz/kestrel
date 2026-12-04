@@ -68,9 +68,8 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.GifBox
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.rounded.AlternateEmail
@@ -104,6 +103,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.layout.onSizeChanged
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.auth.SessionState
 import xyz.draumaz.kestrel.core.timeAgo
@@ -143,7 +143,17 @@ import androidx.compose.ui.text.withStyle
 /** The Inbox tab. [reselect] bumps when the tab is re-tapped (scroll to top). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (Inbox in Profile), with ←. */ pushed: Boolean = false) {
+fun InboxScreen(
+    reselect: Int,
+    selected: Boolean = true,
+    /** A page of its own, with ←. */
+    pushed: Boolean = false,
+    /**
+     * Shown in place of your profile on the Profile tab (Settings › Inbox in Profile): its
+     * envelope swaps to Inbox right there, and this brings the profile back (a person icon).
+     */
+    onShowProfile: (() -> Unit)? = null,
+) {
     val nav = LocalNavigator.current
     val session by app.session.state.collectAsStateWithLifecycle()
     val anonymous = (session as? SessionState.LoggedIn)?.session?.anonymous == true
@@ -218,6 +228,9 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
     val openSideBar = LocalSideBar.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val barActions: @Composable RowScope.() -> Unit = {
+        if (onShowProfile != null) {
+            IconButton(onClick = onShowProfile) { Icon(Icons.Outlined.AccountCircle, "Profile") }
+        }
         if (webSignIn) {
             IconButton(onClick = { nav.push(Route.RedditWeb(RedditWeb.CHAT, "Chat")) }) {
                 Icon(Icons.AutoMirrored.Outlined.Chat, "Reddit Chat")
@@ -299,7 +312,11 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
             }
         }
         }
-        HidingTopBar(bar, Modifier.statusBarsPadding()) {
+        // Settings › Filter chips background (#360): transparent leaves the chips' row
+        // without the bar's background, just the outlined chips, as the feeds' floating row.
+        val solidChips = app.settings.state.collectAsStateWithLifecycle().value.floatingChipsSolid
+        var chipsRowHeight by remember { mutableIntStateOf(0) }
+        HidingTopBar(bar, Modifier.statusBarsPadding(), clearBelow = if (solidChips) 0 else chipsRowHeight) {
             Column {
                 // Settings › Appearance › Top bar, as Posts and Explore (#214): Full, the
                 // round search bar with Inbox's buttons after it; Expandable, the title.
@@ -327,7 +344,10 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
                         navigation = { SideBarButton() }, actions = barActions,
                     )
                 }
-                InboxChips(pages, pager.currentPage, unread) { scope.launch { pager.animateScrollToPage(it) } }
+                InboxChips(
+                    pages, pager.currentPage, unread, outline = if (solidChips) 0f else 1f,
+                    modifier = Modifier.onSizeChanged { chipsRowHeight = it.height },
+                ) { scope.launch { pager.animateScrollToPage(it) } }
             }
         }
         }
@@ -338,8 +358,9 @@ fun InboxScreen(reselect: Int, selected: Boolean = true, /** A page of its own (
 private data class InboxPage(val label: String, val where: String, val kinds: Set<InboxKind>? = null)
 
 /**
- * All, Unread, Replies, Mentions, Messages, Sent. Replies are All's comment and post
+ * All, Unread, Replies, Mentions, Messages. Replies are All's comment and post
  * replies (Reddit lists those two apart); Mentions are Reddit's own list of them.
+ * No Sent (#340): Messages' chats already show what you sent, with the replies.
  */
 private val INBOX_PAGES = listOf(
     InboxPage("All", "inbox"),
@@ -347,22 +368,28 @@ private val INBOX_PAGES = listOf(
     InboxPage("Replies", "inbox", setOf(InboxKind.COMMENT_REPLY, InboxKind.POST_REPLY)),
     InboxPage("Mentions", "mentions"),
     InboxPage("Messages", "messages"),
-    InboxPage("Sent", "sent"),
 )
 
 /** The chips, the one picked kept in view as you swipe between them. */
 @Composable
-private fun InboxChips(pages: List<InboxPage>, current: Int, unread: Int, onPick: (Int) -> Unit) {
+private fun InboxChips(
+    pages: List<InboxPage>,
+    current: Int,
+    unread: Int,
+    outline: Float,
+    modifier: Modifier = Modifier,
+    onPick: (Int) -> Unit,
+) {
     val row = rememberLazyListState()
     LaunchedEffect(current) { row.animateScrollToItem((current - 1).coerceAtLeast(0)) }
     LazyRow(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier.fillMaxWidth().padding(vertical = 8.dp),
         state = row,
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         itemsIndexed(pages, key = { _, p -> p.label }) { i, p ->
-            FeedChip(if (p.where == "unread" && unread > 0) "Unread · $unread" else p.label, i == current) { onPick(i) }
+            FeedChip(if (p.where == "unread" && unread > 0) "Unread · $unread" else p.label, i == current, outline = outline) { onPick(i) }
         }
     }
 }
@@ -495,11 +522,28 @@ private fun open(nav: AppNavigator, item: InboxItem) {
     }
 }
 
-/** A row's place in a connected group, as Search's and Settings': round only where the group starts or ends. */
-private fun Modifier.inGroup(i: Int, count: Int): Modifier {
+/**
+ * A row's place in a connected group, as Search's and Settings': round only where the group
+ * starts or ends. [side]: the gap to the screen's edges (a list with its own padding needs less).
+ */
+internal fun Modifier.inGroup(i: Int, count: Int, side: Dp = 12.dp): Modifier {
     val top = if (i == 0) 24.dp else 4.dp
     val bottom = if (i == count - 1) 24.dp else 4.dp
-    return padding(start = 12.dp, end = 12.dp, bottom = 2.dp).clip(RoundedCornerShape(top, top, bottom, bottom))
+    return padding(start = side, end = side, bottom = 2.dp).clip(RoundedCornerShape(top, top, bottom, bottom))
+}
+
+/** A subreddit's picture with [author]'s on its corner, ringed in the row's [bg] (#315, #321). */
+@Composable
+internal fun SubredditAuthorAvatar(sub: String, author: String, authorIcon: String?, bg: Color) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.size(44.dp)) {
+        LetterAvatar(sub, 40.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, imageUrl = SubredditIcons.icon(sub))
+        LetterAvatar(
+            author, 24.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant,
+            Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).border(2.dp, bg, CircleShape),
+            imageUrl = authorIcon,
+        )
+    }
 }
 
 @Composable
@@ -549,7 +593,7 @@ private fun InboxRow(item: InboxItem, icons: Map<String, String>, me: String, on
     val cs = MaterialTheme.colorScheme
     val bg = if (item.isNew) cs.secondaryContainer else cs.surfaceContainerLow
     val mine = isMine(item, me)
-    // Yours (Sent): the person or subreddit it went to.
+    // Yours: the person or subreddit it went to.
     val toSub = mine && item.dest?.startsWith("#") == true
     val who = if (mine) item.dest?.removePrefix("#") ?: item.author else item.author
     LaunchedEffect(item.fullname) { if (!mine) app.authorAvatars.want(item.author, item.authorFullname) }
@@ -567,16 +611,11 @@ private fun InboxRow(item: InboxItem, icons: Map<String, String>, me: String, on
         Modifier.fillMaxWidth().background(bg).clickable(onClick = onTap).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.size(44.dp)) {
-            val sub = item.subreddit.takeIf { !item.isMessage }
-            if (sub != null) {
-                LetterAvatar(sub, 40.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, imageUrl = SubredditIcons.icon(sub))
-                LetterAvatar(
-                    item.author, 24.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant,
-                    Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).border(2.dp, bg, CircleShape),
-                    imageUrl = icons[item.author.lowercase()],
-                )
-            } else {
+        val sub = item.subreddit.takeIf { !item.isMessage }
+        if (sub != null) {
+            SubredditAuthorAvatar(sub, item.author, icons[item.author.lowercase()], bg)
+        } else {
+            Box(Modifier.size(44.dp)) {
                 LetterAvatar(
                     who, 40.dp, cs.surfaceContainerHighest, cs.onSurfaceVariant, Modifier.align(Alignment.Center),
                     imageUrl = if (mine) null else icons[item.author.lowercase()],
@@ -612,7 +651,7 @@ private fun InboxRow(item: InboxItem, icons: Map<String, String>, me: String, on
             if (media != null) {
                 // A reply that's only a GIF or a picture: its icon and the word, not the link (#313).
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (media == InboxMedia.GIF) Icons.Outlined.GifBox else Icons.Outlined.Image, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                    Icon(media.icon, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                     Spacer(Modifier.width(6.dp))
                     Text(media.label, fontSize = 14.sp, color = cs.onSurfaceVariant)
                 }

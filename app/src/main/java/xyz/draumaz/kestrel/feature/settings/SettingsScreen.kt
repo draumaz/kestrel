@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.outlined.Folder
@@ -30,6 +31,11 @@ import xyz.draumaz.kestrel.ui.SearchIcon
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.AlternateEmail
 import xyz.draumaz.kestrel.settings.HeaderHeight
@@ -99,6 +105,7 @@ import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Forum
@@ -134,6 +141,7 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Gif
@@ -261,6 +269,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 import xyz.draumaz.kestrel.core.AppIcon
+import xyz.draumaz.kestrel.feature.post.SummaryPrompts
 import xyz.draumaz.kestrel.ui.AppIconPreview
 import androidx.compose.ui.draw.clip
 
@@ -280,9 +289,6 @@ private val SUMMARY_LANGUAGES = listOf(
     "Japanese" to "Japanese · 日本語",
     "Hindi" to "Hindi · हिन्दी",
 )
-
-/** AI summary styles, by persisted index (`aiSummaryStyle`). */
-private val SUMMARY_STYLE_LABELS = listOf("TL;DR", "Key points", "Consensus & disagreements", "Explain like I'm 5")
 
 private val AI_MODELS = listOf("gpt-6.1-sol", "gpt-5.5", "gpt-5.4-mini", "gpt-5.4-nano")
 internal val NAV_STYLES = listOf(
@@ -384,6 +390,8 @@ fun SettingsList(
     val query = barSearch?.query ?: ownQuery
     // Appearance's group whose Preview sheet is open ("d:sub-…"), if any.
     var previewGroup by remember { mutableStateOf<String?>(null) }
+    // Which mode Appearance's accent card sets with "Different colours in dark mode" (#356).
+    val editingDarkColours = remember { mutableStateOf<Boolean?>(null) }
 
     // Secure-storage state, re-read after edits and account changes.
     var secureVersion by remember { mutableIntStateOf(0) }
@@ -409,6 +417,8 @@ fun SettingsList(
     // What Kestrel keeps in its cache folder: saved pages, images, videos.
     var cacheBytes by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { context.cacheDir.walk().filter { it.isFile }.sumOf { it.length() } } }
+    var translationBytes by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { translationBytes = withContext(Dispatchers.IO) { Translate.cache.bytes() } }
 
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch { restoreData(context, uri) }
@@ -535,7 +545,7 @@ fun SettingsList(
             Icons.Rounded.ArrowUpward, s.newPostsPill, ctrl::setNewPostsPill,
         )
         switch(
-            "Favorites on Home", "Your favorite communities and custom feeds as a row of chips on Home: tap one to show it there",
+            "Favorites on Home", "Pick your favorite communities and custom feeds from Home's title (▾) to show them right there",
             Icons.Rounded.Star, s.favoritesOnHome, ctrl::setFavoritesOnHome,
         )
         divider("feed")
@@ -690,7 +700,7 @@ fun SettingsList(
             Icons.Rounded.DoneAll, s.markReadOnScroll, if (s.trackHistory) ctrl::setMarkReadOnScroll else null,
         )
         switch(
-            "Auto-hide read items in \"For You\"", "Hide posts you've marked/opened as read",
+            "Hide opened posts in \"For You\"", "Posts you've opened or marked read leave For You when you come back. Off: they stay",
             Icons.Outlined.MarkEmailRead, s.autoHideReadForYou, ctrl::setAutoHideReadForYou,
         )
         divider("read-filters")
@@ -728,18 +738,42 @@ fun SettingsList(
         }
         add(Entry("d:sub-layout", null) { previewable("d:sub-layout", "Layout") })
         // How posts look in feeds.
-        add(Entry("t:Post display", "Post display ${s.postDisplay.label} layout cards compact calm mini default") {
+        add(Entry("t:Post display", "Post display ${s.postDisplay.label} layout cards compact calm mini classic default") {
             InlineChoice("Post layout", null, PostDisplay.entries.map { Choice(it, it.label, it.icon) }, s.postDisplay, onSelect = ctrl::setPostDisplay)
         })
+        // Mini cards only (#389): the thumbnail leads, and the buttons slim down, as in Sync.
+        if (s.postDisplay == PostDisplay.MINI) switch(
+            "Thumbnail on the left", "Mini cards: the picture before the title, and smaller buttons",
+            Icons.AutoMirrored.Rounded.ViewList, s.miniThumbLeft, ctrl::setMiniThumbLeft,
+        )
         // How round posts' cards and media are (#283).
         add(Entry("t:Corner roundness", "Corner roundness ${s.cornerRoundness.label} round medium small square corners") {
             InlineChoice("Corner roundness", null, CornerRoundness.entries.map { Choice(it, it.label) }, s.cornerRoundness, onSelect = ctrl::setCornerRoundness)
         })
+        // Icon, its first letter, or nothing (#343): Hidden drops the circle and the name moves left.
+        add(Entry("t:Subreddit icons", "Subreddit icons community icon letter hidden hide posts") {
+            val current = if (s.subredditIconsHidden) 2 else if (s.subredditIcons) 0 else 1
+            InlineChoice(
+                "Subreddit icons", null,
+                listOf(Choice(0, "Icon"), Choice(1, "Letter"), Choice(2, "Hidden")), current,
+                subtitle = when (current) {
+                    0 -> "Each community's icon on posts"
+                    1 -> "The community's first letter instead of its icon"
+                    else -> "No icon on posts or the post page; the name moves left"
+                },
+                onSelect = { v ->
+                    ctrl.setSubredditIconsHidden(v == 2)
+                    if (v != 2) ctrl.setSubredditIcons(v == 0)
+                },
+            )
+        })
+        // Post flair (#359): off drops the flair chips from posts and the post page. The NSFW
+        // and Spoiler labels aren't flair and stay (an "OC" flair is flair, and goes).
         switch(
-            "Subreddit icons", "Show each community's icon on posts instead of its first letter",
-            Icons.Rounded.Image, s.subredditIcons, ctrl::setSubredditIcons,
+            "Post flair", "The community's flair chip on posts and the post page. Off: hidden (NSFW and Spoiler labels stay)",
+            Icons.Rounded.Sell, s.postFlairs, ctrl::setPostFlairs,
         )
-        switch(
+        if (!s.subredditIconsHidden) switch(
             "Poster's picture on posts", "A small profile picture on the community's icon. One more Reddit request per page of posts",
             Icons.Rounded.AccountCircle, s.postAvatars, ctrl::setPostAvatars,
         )
@@ -756,14 +790,56 @@ fun SettingsList(
             )
         })
         // Light / dark, AMOLED, wallpaper colours, the accent and the palette style (#114):
-        // the Theme & colours page's controls.
+        // the Theme & colours page's controls, each a row of its own like the rest (#375).
         add(Entry("d:sub-colour", null) { previewable("d:sub-colour", "Colour") })
-        add(Entry("x:themeColors", "Theme & colours ${themeSummary(s)} dark light AMOLED black accent color colour wallpaper dynamic palette style hex mode") {
-            ThemeColorsContent(showPreview = false)
+        add(Entry("t:Mode", "Theme & colours ${themeSummary(s)} mode dark light system") {
+            InlineChoice(
+                "Mode", null,
+                listOf(Choice(ThemeMode.SYSTEM, "System"), Choice(ThemeMode.LIGHT, "Light"), Choice(ThemeMode.DARK, "Dark")),
+                s.themeMode, onSelect = ctrl::setThemeMode,
+            )
+        })
+        switch("AMOLED black", AMOLED_SUBTITLE, Icons.Rounded.DarkMode, s.amoled, ctrl::setAmoled)
+        switch("Different colours in dark mode", SEPARATE_DARK_SUBTITLE, Icons.Rounded.Contrast, s.separateDarkColors, ctrl::setSeparateDarkColors)
+        val colourTarget = colourTarget(editingDarkColours)
+        // With "Different colours in dark mode", the rows after it set the mode picked here.
+        if (s.separateDarkColors) add(Entry("t:Colours for", "Colours for light mode dark mode") {
+            InlineChoice(
+                "Colours for", null,
+                listOf(Choice(false, "Light mode"), Choice(true, "Dark mode")), colourTarget.editing,
+                subtitle = "The rows below set this mode's colours", onSelect = { editingDarkColours.value = it },
+            )
+        })
+        switch("Wallpaper colours", WALLPAPER_SUBTITLE, Icons.Rounded.Wallpaper, colourTarget.choice.useDynamicColor, colourTarget.setDynamic)
+        if (!colourTarget.choice.useDynamicColor) add(Entry("x:themeAccent", "Accent colour color custom hex") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(colourTarget.accentHeading, style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                ThemeAccentSwatches(editingDarkColours)
+            }
+        })
+        add(Entry("x:themePalette", "Palette style tonal spot vibrant expressive fruit salad rainbow neutral monochrome") {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                Text(colourTarget.paletteHeading, style = MaterialTheme.typography.bodyLarge)
+                ThemePaletteRow(editingDarkColours)
+            }
         })
         add(Entry("d:sub-text", null) { previewable("d:sub-text", "Text") })
         add(Entry("t:App font", "App font ${s.appFont.label} ${AppFont.entries.joinToString(" ") { it.label }}") {
             InlineChoice("App font", Icons.Rounded.FontDownload, AppFont.entries.map { Choice(it, it.label) }, s.appFont, subtitle = s.appFont.description, onSelect = ctrl::setAppFont)
+        })
+        // One weight for post titles on cards and the post page (#378), or each style's own.
+        add(Entry("t:Post titles", "Post titles title weight bold regular font weight post page header") {
+            InlineChoice(
+                "Post titles", Icons.Rounded.FormatBold,
+                listOf(Choice(0, "Style's own"), Choice(1, "Bold"), Choice(2, "Regular")), s.postTitleWeight,
+                subtitle = when (s.postTitleWeight) {
+                    1 -> "Bold on cards and the post page alike"
+                    2 -> "Regular on cards and the post page alike"
+                    else -> "As each style draws them: bold on cards; Calm's post page in regular"
+                },
+                onSelect = ctrl::setPostTitleWeight,
+            )
         })
         tile("Font size", "${(s.textScale * 100).roundToInt()}% of normal", Icons.Rounded.FormatSize)
         add(Entry("fontSlider", null) {
@@ -799,10 +875,14 @@ fun SettingsList(
         add(Entry("t:Post titles size", "Post titles text size font bigger smaller") {
             TextScaleRow("Post titles", s.titleTextScale, ctrl::setTitleTextScale)
         })
+        // #342: the post page draws its title much bigger than a card does; this sizes it on its own.
+        add(Entry("t:Post page title size", "Post page title header comments view text size font bigger smaller") {
+            TextScaleRow("Post page title", s.postPageTitleTextScale, ctrl::setPostPageTitleTextScale, 0.6f..1.4f)
+        })
         add(Entry("t:Post text size", "Post text body description text size font bigger smaller") {
             TextScaleRow("Post text", s.postTextScale, ctrl::setPostTextScale)
         })
-        val defaultSizes = s.textScale == 1.0 && s.titleTextScale == 1.0 && s.postTextScale == 1.0 && s.commentTextScale == 1.0
+        val defaultSizes = s.textScale == 1.0 && s.titleTextScale == 1.0 && s.postTextScale == 1.0 && s.commentTextScale == 1.0 && s.postPageTitleTextScale == 1.0
         tile(
             "Reset text sizes",
             if (defaultSizes) "All at their normal size" else "The app's, titles', post text's and comments' back to normal",
@@ -814,6 +894,29 @@ fun SettingsList(
         add(Entry("d:sub-comments", null) { previewable("d:sub-comments", "Comments") })
         add(Entry("t:Comments size", "Comments text size font bigger smaller") {
             TextScaleRow("Comments", s.commentTextScale, ctrl::setCommentTextScale)
+        })
+        // How round comments' cards and Calm thread containers are, in every comment style (#331),
+        // with Comments so its sample thread shows it (#349).
+        add(Entry("t:Comment corner roundness", "Comment corner roundness ${s.commentCornerRoundness.label} round medium small square corners comments") {
+            InlineChoice("Comment corner roundness", null, CornerRoundness.entries.map { Choice(it, it.label) }, s.commentCornerRoundness, onSelect = ctrl::setCommentCornerRoundness)
+        })
+        // Pictures, the initial, or nothing beside commenters' names (#364, #369):
+        // with Comments, a looks setting, so its sample thread shows it (#373).
+        add(Entry("t:Profile pictures in comments", "Profile pictures in comments avatar initials none hide commenters") {
+            val current = if (s.commentAvatarsHidden) 2 else if (s.commentAvatars) 0 else 1
+            InlineChoice(
+                "Profile pictures in comments", null,
+                listOf(Choice(0, "Pictures"), Choice(1, "Initials"), Choice(2, "None")), current,
+                subtitle = when (current) {
+                    0 -> "Commenters' profile pictures beside their names. A few more Reddit requests per thread"
+                    1 -> "The commenter's initial in a coloured circle instead of their picture"
+                    else -> "Nothing beside commenters' names; the name moves left"
+                },
+                onSelect = { v ->
+                    ctrl.setCommentAvatarsHidden(v == 2)
+                    if (v != 2) ctrl.setCommentAvatars(v == 0)
+                },
+            )
         })
         // …and theirs the floating chips.
         add(Entry("d:sub-chips", null) { previewable("d:sub-chips", "Floating filter chips") })
@@ -874,8 +977,12 @@ fun SettingsList(
             onClick = ::showExploreSections,
         )
         switch(
-            "Inbox in Profile", "An envelope at the top of Profile opens Inbox, instead of Inbox being a tab",
+            "Inbox in Profile", "An envelope at the top of Profile shows Inbox right there, instead of Inbox being a tab",
             Icons.Rounded.MailOutline, s.inboxInProfile, ctrl::setInboxInProfile,
+        )
+        switch(
+            "Saved tab in Profile", "Off: your saved posts and comments open only from their own page",
+            Icons.Outlined.BookmarkBorder, s.savedInProfile, ctrl::setSavedInProfile,
         )
         if (s.navStyle != 1) {
             switch(
@@ -956,6 +1063,10 @@ fun SettingsList(
             },
         )
         switch(
+            "Join button on posts", "The + / ✓ at the top of a post: + joins its community, ✓ leaves it",
+            Icons.Rounded.GroupAdd, s.postJoinButton, ctrl::setPostJoinButton,
+        )
+        switch(
             "Tap a comment to collapse it",
             "Otherwise long-press. Comment text can't be selected while this is on",
             Icons.Rounded.UnfoldLess, s.tapToCollapse, ctrl::setTapToCollapse,
@@ -970,11 +1081,6 @@ fun SettingsList(
             if (s.tapToCollapse) "Vote, Reply and the rest show when you long-press a comment; the score stays by its time"
             else "Vote, Reply and the rest show when you tap a comment; the score stays by its time",
             Icons.Rounded.TouchApp, s.commentButtonsOnTap, ctrl::setCommentButtonsOnTap,
-        )
-        switch(
-            "Profile pictures in comments",
-            "With the website sign-in: one more request per thread brings its commenters' pictures",
-            Icons.Rounded.AccountCircle, s.commentAvatars, ctrl::setCommentAvatars,
         )
         // Glow (and on the thread's post too), the edge line it replaced, or nothing (#141).
         val voteMarks = listOf(
@@ -1097,6 +1203,10 @@ fun SettingsList(
             Icons.AutoMirrored.Rounded.VolumeOff, s.viewerMuted, ctrl::setViewerMuted,
         )
         switch(
+            "Open videos without controls", "Full-screen videos open showing just the video; tap it for the controls",
+            Icons.Rounded.Fullscreen, s.viewerControlsHidden, ctrl::setViewerControlsHidden,
+        )
+        switch(
             "Loop videos", "Full-screen videos start over at the end. Off: they stop, with a replay button. GIFs always loop",
             Icons.Rounded.Repeat, s.loopVideos, ctrl::setLoopVideos,
         )
@@ -1151,10 +1261,30 @@ fun SettingsList(
                 ?: "Off: Translate offers your phone's language only",
             Icons.Rounded.Translate,
             onClick = launch {
+                // A code typed before (pt-BR, yue…) stays in the list.
+                val codes = (TRANSLATE_LANGUAGES + listOf(s.translateSecondLanguage).filter { it.isNotEmpty() })
+                    .distinct().filter { it != Translate.primary }
                 val options = listOf(PickOption("", "Off")) +
-                    TRANSLATE_LANGUAGES.filter { it != Translate.primary }
-                        .map { PickOption(it, Translate.languageName(it)) }.sortedBy { it.label }
-                pickOption(options, s.translateSecondLanguage)?.let(ctrl::setTranslateSecondLanguage)
+                    codes.map { PickOption(it, Translate.languageName(it), it.takeIf { c -> c !in TRANSLATE_LANGUAGES }) }.sortedBy { it.label } +
+                    PickOption(OTHER_LANGUAGE, "Other…", "Type a language code, e.g. pt-BR, yue, zh-Hant")
+                val picked = pickOption(options, s.translateSecondLanguage) ?: return@launch
+                if (picked != OTHER_LANGUAGE) return@launch ctrl.setTranslateSecondLanguage(picked)
+                val r = textDialog(
+                    "Language code", initial = s.translateSecondLanguage.takeIf { it !in TRANSLATE_LANGUAGES }.orEmpty(),
+                    hint = "e.g. pt-BR",
+                    note = "A language code (ISO 639), with a region or script if you want one: pt-BR, es-MX, zh-Hant, yue.",
+                ) as? TextResult.Save ?: return@launch
+                val code = Translate.normalizeLanguageCode(r.text)
+                    ?: return@launch nav.showSnackbar("\"${r.text.trim()}\" isn't a language code. Try one like pt-BR or yue.")
+                if (code == Translate.primary) return@launch nav.showSnackbar("That's your phone's language: Translate always offers it.")
+                ctrl.setTranslateSecondLanguage(code)
+                // The phone translates only its own list of languages: the rest go to the translation service.
+                if (!Translate.phoneCanTranslateInto(context, code)) {
+                    nav.showSnackbar(
+                        if (Translate.serviceReady()) "Your phone can't translate into ${Translate.languageName(code)}: your translation service will."
+                        else "Your phone can't translate into ${Translate.languageName(code)}. Set up a translation service below for it.",
+                    )
+                }
             },
         )
         switch(
@@ -1225,6 +1355,20 @@ fun SettingsList(
                 },
             )
         }
+        // Translations already made: reopened threads show them at once, without asking the service again.
+        tile(
+            "Clear translation cache",
+            translationBytes?.let { b ->
+                (if (b < 1 shl 20) "${(b + 1023) / 1024} KB" else "%.1f MB".format(b / 1048576.0)) +
+                    " of saved translations · threads you reopen show them at once"
+            },
+            Icons.Rounded.Cached,
+            onClick = launch {
+                withContext(Dispatchers.IO) { Translate.cache.clear() }
+                translationBytes = 0
+                nav.showSnackbar("Translation cache cleared")
+            },
+        )
         divider("translation")
 
         // ---------------------------------------------------------------- AI
@@ -1261,12 +1405,20 @@ fun SettingsList(
         })
         tile(
             "Summary style",
-            SUMMARY_STYLE_LABELS[s.aiSummaryStyle.coerceIn(0, SUMMARY_STYLE_LABELS.size - 1)],
+            SummaryPrompts.resolve(s.aiSummaryStyle, s.aiSummaryPrompt, s.aiPrompts).name,
             Icons.Rounded.AutoAwesome, enabled = aiKeySet,
-            onClick = launch {
-                pickOption(SUMMARY_STYLE_LABELS.mapIndexed { i, l -> PickOption(i, l) }, s.aiSummaryStyle)
-                    ?.let(ctrl::setAiSummaryStyle)
+            onClick = launch { pickSummaryStyle() },
+        )
+        // Your own summary prompts (and copies of the built-in ones), kept in backups.
+        tile(
+            "My prompts",
+            when (s.aiPrompts.size) {
+                0 -> "Write your own summary styles, or copy and change a built-in one"
+                1 -> "1 prompt · add, edit or delete"
+                else -> "${s.aiPrompts.size} prompts · add, edit or delete"
             },
+            Icons.Rounded.Edit, enabled = aiKeySet,
+            onClick = launch { manageMyPrompts() },
         )
         tile(
             "Summary language",
@@ -1316,6 +1468,13 @@ fun SettingsList(
                         listOf(PickOption(false, "Most recent first"), PickOption(true, "Most visited first", "The subreddits you open most stay on top")),
                         s.recentSubsByVisits,
                     )?.let(ctrl::setRecentSubsByVisits)
+                },
+            )
+            // How many it lists (#334): it remembers up to 100.
+            tile(
+                "Recently visited shown", recentShownLabel(s.recentSubsShown), Icons.Rounded.History,
+                onClick = launch {
+                    pickOption(RecentShownChoices.map { PickOption(it, recentShownLabel(it)) }, s.recentSubsShown)?.let(ctrl::setRecentSubsShown)
                 },
             )
         }
@@ -1435,8 +1594,8 @@ fun SettingsList(
         }
         if (Analytics.enabled) {
             switch(
-                "Send anonymous usage stats",
-                "App starts, which feed you use, whether Reddit Home loads. Never your account or what you read",
+                "Send anonymous usage stats and crash reports",
+                "Screens used, load times, errors and crashes. Never your account or what you read",
                 Icons.Outlined.Insights, s.analytics, ctrl::setAnalytics,
             )
         }
@@ -1925,6 +2084,8 @@ private fun ForYouMixSlider(value: Int, onChange: (Int) -> Unit) {
     }
 }
 
+private const val OTHER_LANGUAGE = "\u0000other"
+
 /** Settings → Second language: the languages Kestrel can translate into (phone or service). */
 private val TRANSLATE_LANGUAGES = listOf(
     "ar", "de", "en", "es", "fr", "he", "hi", "id", "it", "ja", "ko", "nl", "pl", "pt", "ru", "th", "tr", "uk", "vi", "zh",
@@ -1933,8 +2094,9 @@ private val TRANSLATE_LANGUAGES = listOf(
 /** One of #234's text sizes: its name and percentage over a slider, 80% to 160%, in 5% steps. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TextScaleRow(label: String, value: Double, onChange: (Double) -> Unit) {
-    val state = remember { SliderState(value.toFloat(), 15, 0.8f..1.6f) }
+private fun TextScaleRow(label: String, value: Double, onChange: (Double) -> Unit, range: ClosedFloatingPointRange<Float> = 0.8f..1.6f) {
+    // A step every 5%.
+    val state = remember { SliderState(value.toFloat(), ((range.endInclusive - range.start) * 20).roundToInt() - 1, range) }
     LaunchedEffect(value) { state.value = value.toFloat() }
     Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1953,3 +2115,8 @@ private val APPEARANCE_PREVIEWS = mapOf(
     "d:sub-comments" to PreviewKind.COMMENTS,
     "d:sub-chips" to PreviewKind.CHIPS,
 )
+
+/** Settings › Recently visited shown (#334): 0 lists all it remembers. */
+private val RecentShownChoices = listOf(3, 5, 10, 15, 20, 0)
+
+private fun recentShownLabel(n: Int) = if (n <= 0) "All" else "$n"

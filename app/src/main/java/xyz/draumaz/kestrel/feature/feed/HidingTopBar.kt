@@ -52,6 +52,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +68,15 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import xyz.draumaz.kestrel.ui.Overlays
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import xyz.draumaz.kestrel.app
+import xyz.draumaz.kestrel.settings.ThemeMode
+import xyz.draumaz.kestrel.settings.TopBarMenuItem
+import xyz.draumaz.kestrel.ui.switchThumb
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -83,6 +94,12 @@ import kotlinx.coroutines.launch
 class HidingBar(private val listState: LazyListState, private val scope: CoroutineScope) : NestedScrollConnection {
     var height by mutableIntStateOf(0)
     var shift by mutableFloatStateOf(0f) // 0 = shown, -height = hidden
+    /**
+     * The floating chips' height while the screen has them, else 0 (#320): the bar is
+     * drawn moving as fast as the chips under it, so the two come and go as one piece
+     * instead of the chips sliding up behind the bar.
+     */
+    var chipsHeight by mutableIntStateOf(0)
     private var settling: Job? = null
     private var scrollingUp = false
 
@@ -112,6 +129,10 @@ class HidingBar(private val listState: LazyListState, private val scope: Corouti
         }
         return Velocity.Zero
     }
+
+    /** Where the bar is drawn: [shift], stretched to cover the chips' way out too (#320). */
+    val drawnShift: Float
+        get() = if (height == 0) shift else shift / height * (height + chipsHeight)
 
     /** The floating chips' place (#73): right under the bar when it's fully out, off the top when it's gone. */
     fun chipsY(chipsHeight: Int): Int =
@@ -147,7 +168,14 @@ fun rememberHidingBar(listState: LazyListState): HidingBar {
  * icons stay readable (#74, #80). The bar covers it when it's out.
  */
 @Composable
-fun HidingTopBar(bar: HidingBar, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun HidingTopBar(
+    bar: HidingBar,
+    modifier: Modifier = Modifier,
+    /** px at its foot left without the bar's background: a row of chips there that follows
+     *  Settings' transparent chips background (Inbox's, #360). */
+    clearBelow: Int = 0,
+    content: @Composable () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val fade = cs.surface
     // Long and gradual, as Google Discover's (#226): the status bar's icons stay readable
@@ -169,8 +197,11 @@ fun HidingTopBar(bar: HidingBar, modifier: Modifier = Modifier, content: @Compos
         Modifier
             .fillMaxWidth()
             .onSizeChanged { bar.height = it.height }
-            .offset { IntOffset(0, bar.shift.roundToInt()) }
-            .background(cs.surface)
+            .offset { IntOffset(0, bar.drawnShift.roundToInt()) }
+            .then(
+                if (clearBelow <= 0) Modifier.background(cs.surface)
+                else Modifier.drawBehind { drawRect(cs.surface, size = Size(size.width, (size.height - clearBelow).coerceAtLeast(0f))) }
+            )
             // Its empty space takes the tap: it floats over the list, and a tap there
             // opened whatever post was under it (#196).
             .pointerInput(Unit) { detectTapGestures { } }
@@ -224,19 +255,25 @@ class MenuAction(val icon: ImageVector, val label: String, val half: Boolean = f
 /**
  * A top bar's ⋯ menu (#112): its [actions] in the Expandable top bar's panel,
  * one a row (two short ones side by side), connected segments 3dp apart.
+ * [quickSwitches]: Home's Dark mode and Hide read posts switches after them
+ * (#370, #380), which change the setting without closing the menu.
  */
-fun showBarMenu(actions: List<MenuAction>) = showTopPanel { close ->
+fun showBarMenu(actions: List<MenuAction>, quickSwitches: Boolean = false) = showTopPanel { close ->
     val rows = mutableListOf<MutableList<MenuAction>>()
     for (a in actions) {
         val last = rows.lastOrNull()
         if (a.half && last != null && last.size == 1 && last[0].half) last += a else rows += mutableListOf(a)
     }
+    val switches = if (quickSwitches) listOf(TopBarMenuItem.DARK_MODE, TopBarMenuItem.HIDE_READ) else emptyList()
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val dark = showingDark(settings.themeMode)
+    val count = rows.size + switches.size
     Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 8.dp) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             rows.forEachIndexed { r, row ->
                 // The first and last rows round off the panel's outer corners.
                 val top = if (r == 0) PanelOuter else PanelInner
-                val bottom = if (r == rows.lastIndex) PanelOuter else PanelInner
+                val bottom = if (r == count - 1) PanelOuter else PanelInner
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     row.forEachIndexed { j, a ->
                         val shape = RoundedCornerShape(
@@ -249,7 +286,52 @@ fun showBarMenu(actions: List<MenuAction>) = showTopPanel { close ->
                     }
                 }
             }
+            switches.forEachIndexed { k, item ->
+                val r = rows.size + k
+                val shape = RoundedCornerShape(
+                    topStart = if (r == 0) PanelOuter else PanelInner,
+                    topEnd = if (r == 0) PanelOuter else PanelInner,
+                    bottomStart = if (r == count - 1) PanelOuter else PanelInner,
+                    bottomEnd = if (r == count - 1) PanelOuter else PanelInner,
+                )
+                when (item) {
+                    // Light or dark, from what's showing now (System flips to the other one).
+                    TopBarMenuItem.DARK_MODE ->
+                        PanelSwitch(item.icon, item.label, dark, shape) { app.settings.setThemeMode(if (it) ThemeMode.DARK else ThemeMode.LIGHT) }
+                    else ->
+                        PanelSwitch(item.icon, item.label, settings.hideReadPosts, shape) { app.settings.setHideReadPosts(it) }
+                }
+            }
         }
+    }
+}
+
+/** Whether the app is showing dark now: the theme setting, with System as the phone has it. */
+@Composable
+fun showingDark(mode: ThemeMode): Boolean = when (mode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
+/** One of a menu panel's on/off rows: its icon, label and a switch; the whole row toggles. */
+@Composable
+fun PanelSwitch(icon: ImageVector, label: String, on: Boolean, shape: Shape, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cs.surfaceContainerHigh)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp)
+            .height(60.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = cs.onSurfaceVariant)
+        Spacer(Modifier.width(14.dp))
+        Text(label, Modifier.weight(1f), fontSize = 16.sp)
+        Switch(thumbContent = switchThumb(on), checked = on, onCheckedChange = null)
     }
 }
 

@@ -47,6 +47,7 @@ import xyz.draumaz.kestrel.R
 import xyz.draumaz.kestrel.settings.AppFont
 import xyz.draumaz.kestrel.settings.Settings
 import xyz.draumaz.kestrel.settings.ThemeMode
+import xyz.draumaz.kestrel.settings.colorChoice
 import com.materialkolor.hct.Hct
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.dynamiccolor.DynamicScheme
@@ -269,18 +270,20 @@ object AppTheme {
 @Composable
 fun rememberColorScheme(settings: Settings, dark: Boolean): ColorScheme {
     val context = LocalContext.current
-    val style = settings.paletteStyle
-    return remember(settings.useDynamicColor, settings.seedColor, style, settings.amoled, dark) {
+    // Light and dark mode can each have their own colours (#356).
+    val choice = settings.colorChoice(dark)
+    val style = choice.paletteStyle
+    return remember(choice, settings.amoled, dark) {
         // Another palette style from the wallpaper: its main colour, through that style.
-        val wallpaper = if (settings.useDynamicColor && style != PaletteStyle.TONAL_SPOT) {
+        val wallpaper = if (choice.useDynamicColor && style != PaletteStyle.TONAL_SPOT) {
             runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }.getOrNull()
         } else null
         var scheme = when {
             wallpaper != null -> AppTheme.fromSeed(Color(wallpaper), dark, style)
-            settings.useDynamicColor && Build.VERSION.SDK_INT >= 31 ->
+            choice.useDynamicColor && Build.VERSION.SDK_INT >= 31 ->
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            settings.seedColor == Settings.DEFAULT_SEED && style == PaletteStyle.TONAL_SPOT -> if (dark) AppTheme.bloomDark else AppTheme.bloomLight
-            else -> AppTheme.fromSeed(Color(settings.seedColor.toInt()), dark, style)
+            choice.seedColor == Settings.DEFAULT_SEED && style == PaletteStyle.TONAL_SPOT -> if (dark) AppTheme.bloomDark else AppTheme.bloomLight
+            else -> AppTheme.fromSeed(Color(choice.seedColor.toInt()), dark, style)
         }
         if (dark && settings.amoled) {
             // True-black background with slightly lifted containers so
@@ -339,6 +342,7 @@ fun KestrelTheme(settings: Settings, content: @Composable () -> Unit) {
             LocalDensity provides Density(density.density, settings.textScale.toFloat()),
             LocalTextScales provides TextScales(settings.titleTextScale.toFloat(), settings.postTextScale.toFloat(), settings.commentTextScale.toFloat()),
             LocalCornerScale provides settings.cornerRoundness.factor,
+            LocalCommentCornerScale provides settings.commentCornerRoundness.factor,
             content = content,
         )
     }
@@ -368,6 +372,14 @@ fun scaleCorner(r: androidx.compose.ui.unit.Dp, factor: Float): androidx.compose
 @androidx.compose.runtime.ReadOnlyComposable
 fun corner(r: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = scaleCorner(r, LocalCornerScale.current)
 
+/** Settings › Appearance › Comment corner roundness (#331): the same, for comments' containers. */
+val LocalCommentCornerScale = androidx.compose.runtime.compositionLocalOf { 1f }
+
+/** A comment container's corner [r] (its style's own radius) at the chosen roundness (#331). */
+@Composable
+@androidx.compose.runtime.ReadOnlyComposable
+fun commentCorner(r: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = scaleCorner(r, LocalCommentCornerScale.current)
+
 enum class TextKind { TITLE, POST_TEXT, COMMENT }
 
 /** [content]'s text at [kind]'s size (its sp scaled, nothing else). */
@@ -382,4 +394,15 @@ fun ScaledText(kind: TextKind, content: @Composable () -> Unit) {
     if (scale == 1f) return content()
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * scale), content = content)
+}
+
+/**
+ * A post title's weight with Settings › Appearance › Post titles (#378): [own] (the
+ * style's: bold on cards, regular on the Calm post page), or Bold or Regular in every
+ * place alike. Bold keeps a style's own bold, at least semibold.
+ */
+fun postTitleWeight(choice: Int, own: FontWeight): FontWeight = when (choice) {
+    1 -> if (own >= FontWeight.SemiBold) own else FontWeight.SemiBold
+    2 -> FontWeight.Normal
+    else -> own
 }
