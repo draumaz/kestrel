@@ -9,13 +9,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.Window
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.window.DialogWindowProvider
 import xyz.draumaz.kestrel.app
@@ -43,6 +46,14 @@ import xyz.draumaz.kestrel.app
  * setting still has the last word.
  */
 object ButtonHaptics {
+    /**
+     * Marks a custom clickable (the post action row's vote arrows, comment
+     * chip, share / save ghosts) as a button for haptics, whatever its Role:
+     * the vote arrows are Role.Switch for screen readers, but should feel like
+     * the nav bar's key tap, not a switch's toggle.
+     */
+    val KeyTap = SemanticsPropertyKey<Unit>("KeyTapHaptic")
+
     private val ROLES = setOf(Role.Button, Role.Tab, Role.Checkbox, Role.Switch, Role.RadioButton, Role.DropdownList)
 
     /** Call once, before the first Compose view exists (Application.onCreate). */
@@ -132,6 +143,7 @@ object ButtonHaptics {
             val node = topmostClickable(root.semanticsOwner.unmergedRootSemanticsNode, Offset(x, y)) ?: return null
             val c = node.config
             if (SemanticsProperties.Disabled in c) return null
+            if (KeyTap in c) return HapticFeedbackConstants.VIRTUAL_KEY
             val role = c.getOrNull(SemanticsProperties.Role) ?: return null
             if (role !in ROLES) return null
             val toggle = c.getOrNull(SemanticsProperties.ToggleableState)
@@ -153,3 +165,6 @@ object ButtonHaptics {
         }
     }
 }
+
+/** Put after the clickable/toggleable: this tap buzzes like any other button ([ButtonHaptics.KeyTap]). */
+fun Modifier.keyTapHaptic(): Modifier = semantics { this[ButtonHaptics.KeyTap] = Unit }

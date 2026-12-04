@@ -20,6 +20,7 @@ import xyz.draumaz.kestrel.model.UserFlair
 import xyz.draumaz.kestrel.feature.media.GalleryM3Carousel
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1189,7 +1190,8 @@ private fun MiniButton(icon: ImageVector, tint: Color, label: String, onClick: (
         Modifier
             .size(if (slim) 32.dp else 40.dp)
             .clip(CircleShape)
-            .toggleable(value = on, interactionSource = interaction, indication = ripple(), role = Role.Switch) { onClick() },
+            .toggleable(value = on, interactionSource = interaction, indication = ripple(), role = Role.Switch) { onClick() }
+            .keyTapHaptic(),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, Modifier.size(if (slim) 17.dp else 20.dp), tint = tint) }
 }
@@ -1203,6 +1205,7 @@ private fun CountChip(icon: ImageVector, label: String, onClick: () -> Unit, sli
             .clip(pressMorphShape(press, 20.dp))
             .background(cs.surfaceContainerHighest)
             .clickable(interactionSource = press, indication = ripple(), onClick = onClick)
+            .keyTapHaptic()
             .padding(horizontal = if (slim) 10.dp else 12.dp, vertical = if (slim) 7.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (slim) 5.dp else 6.dp),
@@ -1495,6 +1498,7 @@ private fun CalmButtonGroup(buttons: List<CalmButton>) {
                     .clip(shape)
                     .background(bg)
                     .clickable(interactionSource = interaction, indication = ripple(), onClickLabel = b.clickLabel, onClick = b.onClick)
+                    .keyTapHaptic()
                     .padding(start = if (i == 0) 14.dp else 12.dp, end = if (i == buttons.lastIndex) 14.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1826,7 +1830,8 @@ private fun CalmSegment(
                     label != null -> Modifier
                         .toggleable(value = tint != null, interactionSource = interaction, indication = ripple(), role = Role.Switch) { onClick() }
                         .semantics { contentDescription = label }
-                    else -> Modifier.clickable(interactionSource = interaction, indication = ripple(), onClick = onClick)
+                        .keyTapHaptic()
+                    else -> Modifier.clickable(interactionSource = interaction, indication = ripple(), onClick = onClick).keyTapHaptic()
                 },
             )
             .padding(horizontal = hPad),
@@ -1864,7 +1869,7 @@ fun CalmGhost(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit
     // Its press highlight squares off a little while held (#361).
     val press = remember { MutableInteractionSource() }
     Box(
-        Modifier.size(size).clip(pressMorphShape(press, size / 2)).clickable(interactionSource = press, indication = ripple(), onClick = onClick),
+        Modifier.size(size).clip(pressMorphShape(press, size / 2)).clickable(interactionSource = press, indication = ripple(), onClick = onClick).keyTapHaptic(),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, label, Modifier.size(iconSize), tint = tint)

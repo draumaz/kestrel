@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.post
 
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
 import xyz.draumaz.kestrel.feature.media.CommentVideoStills
@@ -2518,7 +2519,7 @@ private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: Thread
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 val muted = cs.onSurfaceVariant
                 // A vote colours its arrow and the score, with no circle behind it (#141).
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable { actions.vote(comment, 1) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable { actions.vote(comment, 1) }.keyTapHaptic(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.ArrowUpward, "Upvote", Modifier.size(16.dp), tint = if (up) votes.up else muted)
                 }
                 Text(
@@ -2527,7 +2528,7 @@ private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: Thread
                     fontWeight = FontWeight.Medium,
                     color = if (up) votes.up else if (down) votes.down else muted,
                 )
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable { actions.vote(comment, -1) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable { actions.vote(comment, -1) }.keyTapHaptic(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.ArrowDownward, "Downvote", Modifier.size(16.dp), tint = if (down) votes.down else muted)
                 }
                 Spacer(Modifier.width(6.dp))
@@ -2536,6 +2537,7 @@ private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: Thread
                         .height(32.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable { actions.reply(comment) }
+                        .keyTapHaptic()
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2549,7 +2551,7 @@ private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: Thread
                 if (comment.saved) Icon(Icons.Rounded.Bookmark, "Saved", Modifier.size(16.dp), tint = cs.primary)
                 CollapsePill(Icons.Rounded.UnfoldLess, "Collapse", toggle, compact)
                 Box {
-                    Box(Modifier.size(32.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).clickable { menu = true }.keyTapHaptic(), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MoreHoriz, "More", Modifier.size(16.dp), tint = muted)
                     }
                     DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }) {
@@ -2583,6 +2585,7 @@ private fun CollapsePill(icon: ImageVector, label: String, onClick: () -> Unit, 
             .clip(RoundedCornerShape(14.dp))
             .background(cs.secondaryContainer)
             .clickable(onClickLabel = label, onClick = onClick)
+            .keyTapHaptic()
             .padding(start = 8.dp, end = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

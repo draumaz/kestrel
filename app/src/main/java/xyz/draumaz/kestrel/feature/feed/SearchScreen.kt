@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.SearchIcon
 import xyz.draumaz.kestrel.ui.subredditName
 import xyz.draumaz.kestrel.ui.ConnectedChoice
@@ -679,7 +680,7 @@ private fun EmptySearch(
                 Tile(
                     title = { Text(recentLabel(r)) },
                     // As tall as a search's row, which has its ↖ button.
-                    modifier = Modifier.inGroup(i, recent.size, cs.surfaceContainerLow).heightIn(min = 64.dp),
+                    modifier = Modifier.inGroup(i, recent.size, cs.surfaceContainerLow).heightIn(min = 64.dp).keyTapHaptic(),
                     leading = { LetterAvatar(r.name, 28.dp, cs.secondaryContainer, cs.onSecondaryContainer, imageUrl = r.icon) },
                     onClick = { onOpen(r) },
                     onLongClick = { onRemove(e) },
@@ -732,7 +733,8 @@ private fun ResultTile(name: String, iconUrl: String?, title: String, subtitle: 
     val cs = MaterialTheme.colorScheme
     Tile(
         title = { Text(title) },
-        modifier = modifier,
+        // Opening a community / profile buzzes like the other buttons (Button haptics).
+        modifier = modifier.keyTapHaptic(),
         subtitle = { Text(subtitle) },
         leading = { LetterAvatar(name, 40.dp, cs.secondaryContainer, cs.onSecondaryContainer, imageUrl = iconUrl) },
         onClick = onClick,
