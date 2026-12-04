@@ -551,8 +551,8 @@ private fun ThreadPane(
                 exitTransition = { fadeOut(tween(150)) },
                 popEnterTransition = { fadeIn(tween(200)) },
                 popExitTransition = { slideOutHorizontally(tween(300, easing = Emphasized)) { it / 3 } + fadeOut(tween(200)) },
-                predictivePopEnterTransition = { fadeIn(tween(300, easing = LinearEasing)) },
-                predictivePopExitTransition = { slideOutHorizontally(tween(300, easing = LinearEasing)) { it / 3 } + fadeOut(tween(300, easing = LinearEasing)) },
+                predictivePopEnterTransition = { fadeIn(tween(PREDICTIVE_MS, easing = LinearEasing)) },
+                predictivePopExitTransition = { slideOutHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { it / 3 } + fadeOut(tween(PREDICTIVE_MS, easing = LinearEasing)) },
             ) {
                 screen<Route.NoThread> { NoThreadPage() }
                 screen<Route.Post> {
@@ -620,11 +620,11 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
         },
         predictivePopEnterTransition = {
             if (initialState.destination.hasRoute<Route.Search>()) EnterTransition.None
-            else slideInHorizontally(tween(300, easing = LinearEasing)) { -it / 4 }
+            else slideInHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { -it / 4 }
         },
         predictivePopExitTransition = {
             if (initialState.destination.hasRoute<Route.Search>()) searchOut(LinearEasing)
-            else slideOutHorizontally(tween(300, easing = LinearEasing)) { it }
+            else slideOutHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { it }
         },
     ) {
         screen<Route.Login> { LoginScreen() }
@@ -676,6 +676,16 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
 }
 
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/**
+ * Length of the back gesture's (linear, finger-tracking) transitions. The scrub
+ * seeks by fraction, so this doesn't change it; it only sets how fast the page
+ * finishes once you let go: Navigation runs the rest itself, as a FastOutSlowIn
+ * tween of (1 - fraction) x this. At 300 that ending crawled next to the 300ms
+ * Emphasized slide a tap opens with; 170 matches its pace (both reach halfway
+ * at about 60ms), so going back has the same kick as going in.
+ */
+private const val PREDICTIVE_MS = 170
 
 /** Opened from the side bar (AppNavigator.openFromSideBar). */
 private fun NavBackStackEntry.isSideBarPage() = savedStateHandle.get<Boolean>(SIDE_BAR_PAGE) == true
