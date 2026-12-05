@@ -9,6 +9,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -56,8 +57,15 @@ class AppNavigator(
 ) {
     val snackbar: SnackbarHostState = parent?.snackbar ?: SnackbarHostState()
 
-    /** Extra bottom padding for snackbars (the home shell's floating nav sets it). */
-    var snackbarBottomPadding: Dp by mutableStateOf(0.dp)
+    /**
+     * Extra bottom padding for snackbars, the most any page showing the floating nav asks for
+     * (the home shell, a subreddit). Kept per page: during a transition both are composed, and
+     * one leaving mustn't drop the lift the other just set.
+     */
+    private val snackbarLifts = mutableStateMapOf<Any, Dp>()
+    val snackbarBottomPadding: Dp get() = snackbarLifts.values.maxOrNull() ?: 0.dp
+    fun liftSnackbars(owner: Any, by: Dp) { if (by > 0.dp) snackbarLifts[owner] = by else snackbarLifts.remove(owner) }
+    fun dropSnackbarLift(owner: Any) { snackbarLifts.remove(owner) }
 
     /** The thread pane's navigator while there are two panes (set on the main navigator by KestrelActivity). */
     var detail: AppNavigator? by mutableStateOf(null)

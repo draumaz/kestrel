@@ -53,6 +53,8 @@ import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.nav.searchMorphSource
 import xyz.draumaz.kestrel.nav.searchMorphSourceText
 import xyz.draumaz.kestrel.feature.home.SideBarButton
+import xyz.draumaz.kestrel.feature.home.FloatingNavOver
+import xyz.draumaz.kestrel.feature.home.aboveFloatingNav
 import xyz.draumaz.kestrel.feature.home.LocalSideBar
 import xyz.draumaz.kestrel.feature.home.LocalTabShown
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -252,6 +254,10 @@ fun SubredditScreen(name: String) {
             quickSwitches = true,
         )
     }
+    // The floating nav stays, as on Home: it hides with the floating button while scrolling
+    // down, and is always there at the top of the list.
+    val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
+    FloatingNavOver(shown = fab.expanded || atTop) {
     Scaffold(
         floatingActionButton = {
             FeedFab(
@@ -263,6 +269,7 @@ fun SubredditScreen(name: String) {
                 onTop = { scope.launch { listState.animateScrollToItem(0) } },
                 onRefresh = { refreshRequests++ },
                 onHideRead = { hideReadRequests++ },
+                modifier = Modifier.aboveFloatingNav(),
             )
         },
         containerColor = pageFill(MaterialTheme.colorScheme.surface),
@@ -305,7 +312,7 @@ fun SubredditScreen(name: String) {
             // Above the floating button, in the theme's inverse colours (#277).
             AnimatedVisibility(
                 joinPill != null,
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp),
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().aboveFloatingNav().padding(bottom = 92.dp),
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
             ) {
@@ -342,6 +349,7 @@ fun SubredditScreen(name: String) {
                 )
             }
         }
+    }
     }
 }
 

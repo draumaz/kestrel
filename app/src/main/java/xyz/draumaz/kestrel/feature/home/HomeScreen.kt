@@ -240,10 +240,7 @@ fun HomeScreen() {
     val shellScope = rememberCoroutineScope()
 
     // Snackbars float above the floating nav while the shell is showing.
-    DisposableEffect(nav, bottomBar) {
-        nav.snackbarBottomPadding = if (bottomBar) 86.dp else 0.dp
-        onDispose { nav.snackbarBottomPadding = 0.dp }
-    }
+    LiftSnackbars(bottomBar)
 
     // Hide the nav while scrolling down, reveal on
     // scrolling up or reaching the top — any tab's main list. Mirrors
@@ -447,6 +444,57 @@ fun HomeScreen() {
         }
     }
     }
+    }
+}
+
+/** Snackbars float above the floating nav while a page showing it is ([on]). */
+@Composable
+private fun LiftSnackbars(on: Boolean) {
+    val nav = LocalNavigator.current
+    val owner = remember { Any() }
+    DisposableEffect(nav, on) {
+        nav.liftSnackbars(owner, if (on) 86.dp else 0.dp)
+        onDispose { nav.dropSnackbarLift(owner) }
+    }
+}
+
+/**
+ * The home shell's floating nav (and the fade behind it) on a page pushed over the shell,
+ * a subreddit: the feed is still where you are, so Posts is marked, and any tab goes back
+ * to the shell on that tab. It hides while scrolling down and comes back on the way up or
+ * at the top ([shown]), as on Home. Nothing with Settings › Navigation on the side bar only.
+ * Provides [LocalNavHidden] to [content], so floating buttons there can sit above it
+ * ([aboveFloatingNav]).
+ */
+@Composable
+fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
+    val nav = LocalNavigator.current
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val bottomBar = settings.navStyle != 1
+    LiftSnackbars(bottomBar)
+    val navOffset by animateFloatAsState(if (shown) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
+    val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
+    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { bottomBar }) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            if (bottomBar) {
+                val unread by app.inbox.unreadCount.collectAsStateWithLifecycle()
+                val signedIn = app.session.session?.anonymous == false
+                xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
+                FloatingNav(
+                    selected = 0,
+                    unread = unread,
+                    order = tabOrder(settings, signedIn),
+                    inboxInProfile = settings.inboxInProfile,
+                    showLabels = settings.navLabels,
+                    outline = settings.navOutline,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer { translationY = size.height * navOffset },
+                    onSelected = nav::openTabFromSideBar,
+                )
+            }
+        }
     }
 }
 
