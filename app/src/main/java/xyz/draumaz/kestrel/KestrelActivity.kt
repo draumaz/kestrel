@@ -15,8 +15,6 @@ import xyz.draumaz.kestrel.feature.feed.CustomFeedsScreen
 import xyz.draumaz.kestrel.feature.about.WhatsNewScreen
 import android.view.KeyEvent
 import android.view.MotionEvent
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -208,32 +206,11 @@ class KestrelActivity : ComponentActivity() {
         OneShotPreDrawListener.add(window.decorView) { Analytics.firstFrameDrawn() }
     }
 
-    /** The current gesture began on the system nav handle's strip: swallow it to the end. */
-    private var touchInNavDeadzone = false
+    private val navDeadzone = xyz.draumaz.kestrel.ui.NavHandleDeadzone()
 
-    /**
-     * The system navigation handle's strip at the bottom of the window is a dead
-     * zone: a long press there (Circle to Search) or a swipe that starts there
-     * must not also tap whatever the app draws underneath (edge-to-edge lists,
-     * bottom buttons). Nothing is drawn behind it; touches that *start* there are
-     * just dropped. Only the bottom navigation-bar inset: with 3-button nav the
-     * system owns those touches anyway, and a side nav bar has no handle.
-     */
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            val decor = window.decorView
-            val navBottom = ViewCompat.getRootWindowInsets(decor)
-                ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            touchInNavDeadzone = navBottom > 0 && ev.y >= decor.height - navBottom
-        }
-        if (touchInNavDeadzone) {
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                touchInNavDeadzone = false
-            }
-            return true
-        }
-        return super.dispatchTouchEvent(ev)
-    }
+    // A touch that starts on the system nav handle's strip (Circle to Search) taps nothing here.
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        navDeadzone.swallows(window.decorView, ev) || super.dispatchTouchEvent(ev)
 
     // Settings → Volume keys move between comments: a thread on screen takes
     // volume up / down (press and release both, so the volume doesn't change),

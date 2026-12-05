@@ -430,18 +430,8 @@ fun HomeScreen() {
         // No fade under the status bar here for Inbox and Profile (#74's): Inbox has its own
         // (#246), and Profile's bar sits at the very top, so it only shaded the search bar (#248).
         if (bottomBar) {
-        // A fade from the page colour behind the nav, so the pill never sits
-        // directly on a post of the same tone; it hides with the nav.
-        val scrim = MaterialTheme.colorScheme.surface
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .graphicsLayer { alpha = (1f - navOffset).coerceIn(0f, 1f) }
-                .background(Brush.verticalGradient(listOf(scrim.copy(alpha = 0f), scrim.copy(alpha = 0.92f))))
-                .navigationBarsPadding()
-                .height(130.dp),
-        )
+        // The fade behind the nav; it stays when the nav hides.
+        xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
         FloatingNav(
             selected = index,
             unread = unread,

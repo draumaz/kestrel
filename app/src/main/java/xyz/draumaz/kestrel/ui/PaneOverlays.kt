@@ -48,8 +48,21 @@ fun ModalBottomSheet(
         modifier = inPane.then(modifier),
         sheetState = sheetState,
         properties = properties,
-        content = content,
-    )
+    ) {
+        SheetNavDeadzone()
+        content()
+    }
+}
+
+/** The sheet's window gets the nav handle dead zone the activity's has ([NavHandleDeadzone]). */
+@Composable
+private fun SheetNavDeadzone() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.dialogWindow() ?: return@DisposableEffect onDispose { }
+        val uninstall = NavHandleDeadzone.install(window)
+        onDispose { uninstall() }
+    }
 }
 
 /** [androidx.compose.material3.AlertDialog], kept to one screen of a dual-screen device. */

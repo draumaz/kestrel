@@ -587,6 +587,9 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     }
                 }
             }
+            // The same bottom fade as Home's, under the thread's buttons: in two panes it runs
+            // on along the bottom from the feed's, and it marks the nav handle's dead zone.
+            xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
             if (thread != null && focusCommentId != null) {
                 SingleThreadPill(
                     visible = !pillDismissed,
