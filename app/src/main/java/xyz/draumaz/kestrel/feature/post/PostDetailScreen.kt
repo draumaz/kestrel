@@ -1189,7 +1189,9 @@ private fun ThreadToolbar(
                     Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onClickLabel = tip),
+                        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onClickLabel = tip)
+                        // No button role of its own: a tap buzzes like the IconButtons beside it.
+                        .keyTapHaptic(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(icon, tip, Modifier.size(24.dp), tint = on)
@@ -1233,7 +1235,8 @@ private fun ThreadToolbar(
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(cs.primary)
-                        .combinedClickable(onClick = onNext, onLongClick = onPrev, onClickLabel = "Next top-level comment"),
+                        .combinedClickable(onClick = onNext, onLongClick = onPrev, onClickLabel = "Next top-level comment")
+                        .keyTapHaptic(), // as its ↑ partner does
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "Next top-level comment (long-press for previous)", tint = cs.onPrimary)
