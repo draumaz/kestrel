@@ -90,6 +90,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import xyz.draumaz.kestrel.feature.home.aboveFloatingNav
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -518,7 +519,8 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 val hasMine = remember(flat, username, settings.threadJumpMine) {
                     settings.threadJumpMine && username.isNotEmpty() && flat.any { !it.isMore && it.author == username }
                 }
-                AnimatedVisibility(!hideButtons, enter = fadeIn(), exit = fadeOut()) { ThreadToolbar(
+                // Above the floating nav when it's docked on this screen (laptop posture); else as is.
+                AnimatedVisibility(!hideButtons, Modifier.aboveFloatingNav(), enter = fadeIn(), exit = fadeOut()) { ThreadToolbar(
                     newCount = newCount,
                     hasOp = hasOp,
                     hasMine = hasMine,

@@ -158,6 +158,8 @@ import xyz.draumaz.kestrel.feature.inbox.InboxScreen
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
 import xyz.draumaz.kestrel.ui.Overlays
+import xyz.draumaz.kestrel.ui.LocalNavDock
+import xyz.draumaz.kestrel.ui.NavDock
 import xyz.draumaz.kestrel.feature.media.findActivity
 
 /** Prefs flag: have we shown the one-time notifications suggestion? */
@@ -239,8 +241,12 @@ fun HomeScreen() {
     val drawer = remember { DrawerState(DrawerValue.Closed) }
     val shellScope = rememberCoroutineScope()
 
-    // Snackbars float above the floating nav while the shell is showing.
-    LiftSnackbars(bottomBar)
+    // Laptop posture: the nav goes to the bottom screen (NavDock), not this pane's bottom edge.
+    val dock = LocalNavDock.current?.takeIf { bottomBar }
+    val navHere = bottomBar && dock == null
+
+    // Snackbars float above the floating nav while the shell is showing (and it's in this pane).
+    LiftSnackbars(navHere)
 
     // Hide the nav while scrolling down, reveal on
     // scrolling up or reaching the top — any tab's main list. Mirrors
@@ -404,7 +410,7 @@ fun HomeScreen() {
 
     SideBarDrawer(drawer, sideBar, selected = index, current = null, unread = unread, onTab = ::selectTab) {
     // The tabs' floating buttons follow the nav down as it hides (aboveFloatingNav).
-    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { bottomBar }) {
+    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { navHere }) {
     Box(Modifier.fillMaxSize().background(pageFill(MaterialTheme.colorScheme.surface))) {
         KeepAliveTabs(
             selected = index,
@@ -426,7 +432,20 @@ fun HomeScreen() {
         }
         // No fade under the status bar here for Inbox and Profile (#74's): Inbox has its own
         // (#246), and Profile's bar sits at the very top, so it only shaded the search bar (#248).
-        if (bottomBar) {
+        if (dock != null) {
+            // On the bottom screen it stays put: scrolling the feed up here doesn't cover it.
+            DockNav(dock) {
+                FloatingNav(
+                    selected = index,
+                    unread = unread,
+                    order = order,
+                    inboxInProfile = settings.inboxInProfile,
+                    showLabels = settings.navLabels,
+                    outline = settings.navOutline,
+                    onSelected = ::selectTab,
+                )
+            }
+        } else if (bottomBar) {
         // The fade behind the nav; it stays when the nav hides.
         xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
         FloatingNav(
@@ -444,6 +463,17 @@ fun HomeScreen() {
         }
     }
     }
+    }
+}
+
+/** Hands [nav] to the bottom screen's [dock] while this page shows it (see NavDock). */
+@Composable
+private fun DockNav(dock: NavDock, nav: @Composable () -> Unit) {
+    val latest by rememberUpdatedState(nav)
+    val owner = remember { Any() }
+    DisposableEffect(dock) {
+        dock.put(owner) { latest() }
+        onDispose { dock.remove(owner) }
     }
 }
 
@@ -471,28 +501,35 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
     val nav = LocalNavigator.current
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val bottomBar = settings.navStyle != 1
-    LiftSnackbars(bottomBar)
+    // Laptop posture: on the bottom screen instead (NavDock), as on Home.
+    val dock = LocalNavDock.current?.takeIf { bottomBar }
+    LiftSnackbars(bottomBar && dock == null)
     val navOffset by animateFloatAsState(if (shown) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
     val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
-    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { bottomBar }) {
+    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { bottomBar && dock == null }) {
         Box(Modifier.fillMaxSize()) {
             content()
             if (bottomBar) {
                 val unread by app.inbox.unreadCount.collectAsStateWithLifecycle()
                 val signedIn = app.session.session?.anonymous == false
-                xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
-                FloatingNav(
-                    selected = 0,
-                    unread = unread,
-                    order = tabOrder(settings, signedIn),
-                    inboxInProfile = settings.inboxInProfile,
-                    showLabels = settings.navLabels,
-                    outline = settings.navOutline,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .graphicsLayer { translationY = size.height * navOffset },
-                    onSelected = nav::openTabFromSideBar,
-                )
+                val pill: @Composable (Modifier) -> Unit = { modifier ->
+                    FloatingNav(
+                        selected = 0,
+                        unread = unread,
+                        order = tabOrder(settings, signedIn),
+                        inboxInProfile = settings.inboxInProfile,
+                        showLabels = settings.navLabels,
+                        outline = settings.navOutline,
+                        modifier = modifier,
+                        onSelected = nav::openTabFromSideBar,
+                    )
+                }
+                if (dock != null) {
+                    DockNav(dock) { pill(Modifier) }
+                } else {
+                    xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
+                    pill(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = size.height * navOffset })
+                }
             }
         }
     }

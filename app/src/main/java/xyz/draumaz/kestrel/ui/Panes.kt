@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -269,3 +270,30 @@ fun paneSize(): androidx.compose.ui.unit.DpSize {
 @Composable
 fun pageFill(color: androidx.compose.ui.graphics.Color = androidx.compose.material3.MaterialTheme.colorScheme.background): androidx.compose.ui.graphics.Color =
     if (color == androidx.compose.material3.MaterialTheme.colorScheme.surface) androidx.compose.ui.graphics.Color.Transparent else color
+
+/**
+ * The floating nav's place on the bottom screen when the panes are stacked across a hinge (the
+ * Duo open like a little laptop, a foldable half-open on a table): the feed is on the top screen,
+ * but the nav belongs down by your thumbs and the system's own bar. A page that shows the nav
+ * hands it here ([LocalNavDock] is non-null only then) instead of drawing it at its own bottom
+ * edge, which is the hinge. The latest page to hand one in is the one shown (a subreddit pushed
+ * over Home, mid-transition).
+ */
+class NavDock {
+    private val entries = mutableStateListOf<Pair<Any, @Composable () -> Unit>>()
+
+    /** The nav to draw, if a page showing one is open. */
+    val content: (@Composable () -> Unit)? get() = entries.lastOrNull()?.second
+
+    fun put(owner: Any, nav: @Composable () -> Unit) {
+        entries.removeAll { it.first === owner }
+        entries.add(owner to nav)
+    }
+
+    fun remove(owner: Any) {
+        entries.removeAll { it.first === owner }
+    }
+}
+
+/** The bottom screen's [NavDock], while the panes are stacked across a hinge; else null. */
+val LocalNavDock = staticCompositionLocalOf<NavDock?> { null }

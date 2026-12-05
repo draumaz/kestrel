@@ -146,6 +146,9 @@ import xyz.draumaz.kestrel.core.AppIcon
 import xyz.draumaz.kestrel.ui.AppIconPreview
 import xyz.draumaz.kestrel.ui.LocalInEndPane
 import xyz.draumaz.kestrel.ui.LocalPaneSplit
+import xyz.draumaz.kestrel.ui.LocalNavDock
+import xyz.draumaz.kestrel.ui.NavDock
+import xyz.draumaz.kestrel.feature.home.LocalNavHidden
 import xyz.draumaz.kestrel.ui.LocalOpenThread
 import xyz.draumaz.kestrel.ui.PaneSplit
 import xyz.draumaz.kestrel.ui.rememberPaneSplit
@@ -420,6 +423,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     // with its own arrow.
     val threadTakesBack = split != null && navigator.threadPaneActive && detailThreads.isNotEmpty()
 
+    // Stacked across a hinge (the Duo like a little laptop): the floating nav moves down to the
+    // bottom screen, by the system bar, rather than sit on the top screen's edge at the hinge.
+    val navDock = remember { NavDock() }
+    val docked = split?.takeIf { it.stacked && it.hinge }
+
     // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
     DisposableEffect(controller) {
         val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, dest, _ ->
@@ -436,6 +444,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalPaneSplit provides split,
+        LocalNavDock provides navDock.takeIf { docked != null },
         LocalOpenThread provides if (split != null) detailThreads.lastOrNull()?.postId else null,
     ) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
@@ -449,8 +458,19 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 PaneBack(enabled = !threadTakesBack) { AppNavHost(controller, start) }
             }
             if (split != null) {
-                PaneBack(enabled = threadTakesBack) {
-                    ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
+                // The thread's floating buttons rise above the docked nav (aboveFloatingNav).
+                val dockedNav = docked?.let { navDock.content }
+                CompositionLocalProvider(LocalNavHidden provides if (dockedNav != null) NavShown else null) {
+                    PaneBack(enabled = threadTakesBack) {
+                        ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
+                    }
+                }
+                if (docked != null && dockedNav != null) {
+                    // Over the thread pane; it works the main pane, so a touch makes that the one in use.
+                    // Only the pill takes touches: the rest of the screen is the thread's.
+                    Box(docked.endPane) {
+                        Box(Modifier.align(Alignment.BottomCenter).notePane(navigator, end = false)) { dockedNav() }
+                    }
                 }
             }
             // Media viewers: a transparent overlay above the current screen. Across a hinge, on
@@ -481,6 +501,9 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         } }
     }
 }
+
+/** The docked nav never hides (LocalNavHidden: 0 = shown). */
+private val NavShown: () -> Float = { 0f }
 
 /**
  * Clips a pane (its pages slide in and out) and, stacked, drops the system bar it doesn't touch:
