@@ -57,6 +57,7 @@ import xyz.draumaz.kestrel.ui.connectedShapes
 import xyz.draumaz.kestrel.ui.ConnectedGap
 import xyz.draumaz.kestrel.ui.RefreshBox
 import xyz.draumaz.kestrel.ui.Loading
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
@@ -663,7 +664,7 @@ private fun LazyListScope.subscriptionSections(
             }
             if (folds) item(key = "recent_more") {
                 Box(Modifier.animateItem().segment(first = false, last = true).padding(horizontal = 8.dp)) {
-                    TextButton(onClick = onRecentAll, Modifier.fillMaxWidth()) { Text(if (recentAll) "Show less" else "Show all ${recent.size}") }
+                    TextButton(onClick = onRecentAll, Modifier.fillMaxWidth().keyTapHaptic()) { Text(if (recentAll) "Show less" else "Show all ${recent.size}") }
                 }
             }
         }
@@ -742,7 +743,8 @@ private fun LazyListScope.communityCarousel(key: String, title: String, subs: Li
 private fun CommunityCard(sub: Subreddit, onOpen: (Subreddit) -> Unit, onJoin: ((Subreddit) -> Unit)?, modifier: Modifier, textModifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val card = cs.surfaceContainerHigh
-    Box(modifier.background(card).clickable { onOpen(sub) }) {
+    // Opening a community buzzes like the other buttons (Button haptics).
+    Box(modifier.background(card).clickable { onOpen(sub) }.keyTapHaptic()) {
         Box(Modifier.fillMaxWidth().height(56.dp).background(cs.secondaryContainer)) {
             val px = with(LocalDensity.current) { 156.dp.roundToPx() }
             sub.bannerUrl?.let { AsyncImage(rememberSizedRequest(it, px), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -778,6 +780,7 @@ private fun FavoriteBubble(sub: Subreddit, onOpen: (Subreddit) -> Unit, onUnfavo
             .width(76.dp)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = { onOpen(sub) }, onLongClick = { onUnfavorite(sub) })
+            .keyTapHaptic()
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -804,6 +807,8 @@ internal fun SubredditRow(s: Subreddit, onOpen: (Subreddit) -> Unit, onStar: ((S
     val cs = MaterialTheme.colorScheme
     Tile(
         title = { Text(subredditName(s.namePrefixed)) },
+        // Opening a community buzzes like the other buttons (Button haptics).
+        modifier = Modifier.keyTapHaptic(),
         subtitle = {
             val members = "${compactNumber(s.subscribers)} ${if (s.name.startsWith("u_")) "followers" else "members"}"
             // Recently visited: how often you opened it (#92).
