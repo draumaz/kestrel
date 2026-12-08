@@ -1,37 +1,68 @@
 package xyz.draumaz.kestrel.ui
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.delay
+import xyz.draumaz.kestrel.app
+import xyz.draumaz.kestrel.feature.feed.Haptics
+import kotlin.math.roundToInt
 
 /*
  * Hinge-aware list-detail, after Lexeme's and TwoPane's Panes.kt. The app's own pages (feeds,
@@ -48,7 +79,14 @@ import kotlinx.coroutines.delay
  * one between two screens (the Duo), so a full-window overlay would be cut in two.
  */
 @Immutable
-data class PaneSplit(val start: Dp, val gap: Dp, val end: Dp, val stacked: Boolean = false, val hinge: Boolean = false) {
+data class PaneSplit(
+    val start: Dp,
+    val gap: Dp,
+    val end: Dp,
+    val stacked: Boolean = false,
+    val hinge: Boolean = false,
+    val resizable: Boolean = false,
+) {
     /** Where the end pane begins, from the window's start (or top) edge. */
     val endOffset: Dp get() = start + gap
 
@@ -62,7 +100,7 @@ data class PaneSplit(val start: Dp, val gap: Dp, val end: Dp, val stacked: Boole
 }
 
 /** The current split, or null for the single-pane phone layout. */
-val LocalPaneSplit = staticCompositionLocalOf<PaneSplit?> { null }
+val LocalPaneSplit = compositionLocalOf<PaneSplit?> { null }
 
 /** The id of the post whose thread is open in the thread pane, so the feed can mark it. */
 val LocalOpenThread = androidx.compose.runtime.compositionLocalOf<String?> { null }
@@ -85,13 +123,155 @@ private val FoldGutter = 24.dp
 /** Shorter than this, two panes side by side are a phone on its side: too little height. */
 private val MinSplitHeight = 400.dp
 
+/** Spacer between two seamless side-by-side panes, holding the draggable resize handle. */
+private val SplitHandleGap = 16.dp
+
+/** Persisted two-pane split proportion (per window orientation), with a 50% center-snap magnet. */
+class SplitRatioState(
+    initialRatio: Float,
+    private val persist: (Float) -> Unit,
+) {
+    var rawRatio by mutableFloatStateOf(initialRatio)
+        private set
+    var ratio by mutableFloatStateOf(snapToCenter(initialRatio))
+        private set
+    var dragging by mutableStateOf(false)
+
+    fun startDrag() {
+        rawRatio = ratio
+        dragging = true
+    }
+
+    /** Updates the ratio by [deltaFraction]; returns true when crossing onto the 50% center magnet. */
+    fun dragBy(deltaFraction: Float): Boolean {
+        val nextRaw = (rawRatio + deltaFraction).coerceIn(SplitRatioMin, SplitRatioMax)
+        rawRatio = nextRaw
+        val nextSnapped = snapToCenter(nextRaw)
+        val justSnapped = nextSnapped == 0.5f && ratio != 0.5f
+        ratio = nextSnapped
+        return justSnapped
+    }
+
+    fun endDrag() {
+        val settled = snapToCenter(rawRatio)
+        rawRatio = settled
+        ratio = settled
+        dragging = false
+        persist(settled)
+    }
+
+    fun setAndPersist(value: Float) {
+        val settled = snapToCenter(value.coerceIn(SplitRatioMin, SplitRatioMax))
+        rawRatio = settled
+        ratio = settled
+        persist(settled)
+    }
+
+    companion object {
+        const val SplitRatioMin = 0.3f
+        const val SplitRatioMax = 0.7f
+        const val DefaultSplitRatio = 0.42f
+
+        fun snapToCenter(value: Float): Float =
+            if (value in 0.47f..0.53f) 0.5f else value
+    }
+}
+
+/** Remembers and persists the user's chosen split ratio for the current window orientation. */
+@Composable
+fun rememberSplitRatioState(): SplitRatioState {
+    val size = LocalWindowInfo.current.containerSize
+    val prefKey = if (size.width > size.height) "splitRatioLandscape" else "splitRatioPortrait"
+    return remember(prefKey) {
+        val saved = app.prefs.getDouble(prefKey)?.toFloat()?.takeIf { it.isFinite() }
+            ?.coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
+            ?: SplitRatioState.DefaultSplitRatio
+        SplitRatioState(saved) { app.prefs.setDouble(prefKey, it.toDouble()) }
+    }
+}
+
+/**
+ * Center pill handle for resizing two seamless side-by-side panes, modeled after Harmonic-HN's
+ * SplitPaneViewport grip: 4×32dp at rest, expanding to 8×42dp in primary on touch/drag, with
+ * a 48×64dp touch target centered over the divider gap.
+ */
+@Composable
+fun SplitPaneHandle(
+    split: PaneSplit,
+    state: SplitRatioState,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val view = LocalView.current
+    val usablePx = with(density) { (split.start + split.end).toPx() }
+    var pressed by remember { mutableStateOf(false) }
+    val active = pressed || state.dragging
+    val handleWidth by animateDpAsState(
+        if (active) 8.dp else 4.dp,
+        tween(150, easing = FastOutSlowInEasing),
+        label = "splitHandleWidth",
+    )
+    val handleHeight by animateDpAsState(
+        if (active) 42.dp else 32.dp,
+        tween(150, easing = FastOutSlowInEasing),
+        label = "splitHandleHeight",
+    )
+    val handleColor by animateColorAsState(
+        if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        tween(150, easing = FastOutSlowInEasing),
+        label = "splitHandleColor",
+    )
+    val pct = (state.ratio * 100).roundToInt()
+    Box(
+        modifier = modifier
+            .offset(x = split.start + split.gap / 2 - 24.dp)
+            .size(48.dp, 64.dp)
+            .semantics {
+                contentDescription = "Adjust split ratio"
+                stateDescription = "$pct% list, ${100 - pct}% thread"
+                progressBarRangeInfo = ProgressBarRangeInfo(state.ratio, SplitRatioState.SplitRatioMin..SplitRatioState.SplitRatioMax)
+                setProgress { state.setAndPersist(it); true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pressed = true
+                    try {
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        pressed = false
+                    }
+                }
+            }
+            .draggable(
+                orientation = Orientation.Horizontal,
+                reverseDirection = rtl,
+                state = rememberDraggableState { delta ->
+                    if (usablePx > 0f && state.dragBy(delta / usablePx)) Haptics.tap(view)
+                },
+                onDragStarted = { state.startDrag() },
+                onDragStopped = { state.endDrag() },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(handleWidth, handleHeight)
+                .background(handleColor, RoundedCornerShape(percent = 50)),
+        )
+    }
+}
+
 /**
  * The split for this window, or null for one pane. Recomputed as the window or its folds change
  * (spanning the Duo, unfolding, rotating) without recreating the activity: KestrelActivity
  * handles those configuration changes itself.
  */
 @Composable
-fun rememberPaneSplit(): PaneSplit? {
+fun rememberPaneSplit(customRatio: Float? = null): PaneSplit? {
     val activity = LocalActivity.current
     val layoutFlow = remember(activity) {
         activity?.let { WindowInfoTracker.getOrCreate(it).windowLayoutInfo(it) }
@@ -106,7 +286,7 @@ fun rememberPaneSplit(): PaneSplit? {
     // seamless fold through the middle: really 84px between two separate screens.
     val duoHinge = with(density) { if (IsSurfaceDuo) DuoHingePx.toDp() else 0.dp }
     val known = remember { arrayOfNulls<Pair<androidx.compose.ui.unit.IntSize, FoldingFeature>>(1) }
-    return remember(layoutInfo, size, density) {
+    return remember(layoutInfo, size, density, customRatio) {
         with(density) {
             val width = size.width.toDp()
             val height = size.height.toDp()
@@ -114,7 +294,7 @@ fun rememberPaneSplit(): PaneSplit? {
             reported?.firstOrNull()?.let { known[0] = size to it }
             val folds = reported?.takeIf { it.isNotEmpty() }
                 ?: listOfNotNull(known[0]?.takeIf { it.first == size }?.second)
-            val hingeDevice = known[0] != null
+            val spannedSize = known[0]?.first == size || (IsSurfaceDuo && maxOf(size.width, size.height) > DuoSpannedPx)
             val vertical = folds.firstOrNull {
                 it.orientation == FoldingFeature.Orientation.VERTICAL &&
                     it.bounds.left.toDp() >= MinPaneWidth && width - it.bounds.right.toDp() >= MinPaneWidth
@@ -135,19 +315,30 @@ fun rememberPaneSplit(): PaneSplit? {
             }
             when {
                 vertical != null && height >= MinSplitHeight -> {
-                    val (start, gap) = gutter(vertical.bounds.left.toDp(), vertical.bounds.right.toDp(), duoHinge)
-                    PaneSplit(start, gap, width - start - gap, hinge = vertical.isHinge())
+                    val isHinge = vertical.isHinge()
+                    if (isHinge) {
+                        val (start, gap) = gutter(vertical.bounds.left.toDp(), vertical.bounds.right.toDp(), duoHinge)
+                        PaneSplit(start, gap, width - start - gap, hinge = true)
+                    } else {
+                        val gap = SplitHandleGap
+                        val usable = (width - gap).coerceAtLeast(0.dp)
+                        val ratio = (customRatio ?: 0.5f).coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
+                        val start = usable * ratio
+                        PaneSplit(start, gap, usable - start, resizable = true)
+                    }
                 }
                 horizontal != null -> {
                     val (start, gap) = gutter(horizontal.bounds.top.toDp(), horizontal.bounds.bottom.toDp(), duoHinge)
                     PaneSplit(start, gap, height - start - gap, stacked = true, hinge = horizontal.isHinge())
                 }
-                // A device with a hinge, on one screen (or a fold reported a beat late): one pane.
-                !hingeDevice && width >= ExpandedWidth && height >= MinSplitHeight -> {
-                    // The feed keeps a phone's width; the thread gets the rest.
-                    val start = (width * 0.42f).coerceIn(360.dp, 520.dp)
-                    val gap = 0.dp
-                    PaneSplit(start, gap, width - start - gap)
+                // Wide seamless window (tablet, or single-screen Duo in landscape): resizable two panes.
+                !spannedSize && width >= ExpandedWidth && height >= MinSplitHeight -> {
+                    val gap = SplitHandleGap
+                    val usable = (width - gap).coerceAtLeast(0.dp)
+                    val ratio = (customRatio ?: SplitRatioState.DefaultSplitRatio)
+                        .coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
+                    val start = usable * ratio
+                    PaneSplit(start, gap, usable - start, resizable = true)
                 }
                 else -> null
             }

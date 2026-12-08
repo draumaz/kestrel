@@ -164,7 +164,9 @@ import xyz.draumaz.kestrel.ui.NavDock
 import xyz.draumaz.kestrel.feature.home.LocalNavHidden
 import xyz.draumaz.kestrel.ui.LocalOpenThread
 import xyz.draumaz.kestrel.ui.PaneSplit
+import xyz.draumaz.kestrel.ui.SplitPaneHandle
 import xyz.draumaz.kestrel.ui.rememberPaneSplit
+import xyz.draumaz.kestrel.ui.rememberSplitRatioState
 import xyz.draumaz.kestrel.ui.rememberUnfold
 import xyz.draumaz.kestrel.ui.unfoldEnd
 import xyz.draumaz.kestrel.ui.unfoldStart
@@ -409,7 +411,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
 
     // Two panes on tablets and across a foldable's fold or the Surface Duo's hinge: the app in
     // the start pane, threads in the end pane beside it. Signed out, one pane.
-    val split = rememberPaneSplit().takeIf { showHome }
+    val splitRatio = rememberSplitRatioState()
+    val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
     val unfold = rememberUnfold(split)
     // The threads open in the end pane, so they can move to the main pane if it goes away.
     val detailThreads = remember { mutableStateListOf<Route.Post>() }
@@ -530,6 +533,13 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                             )
                         }
                     }
+                }
+                if (split.resizable) {
+                    SplitPaneHandle(
+                        split = split,
+                        state = splitRatio,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
                 }
             }
             // Media viewers: a transparent overlay above the current screen. Across a hinge, on
