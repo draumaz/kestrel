@@ -47,7 +47,13 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.graphics.graphicsLayer
+import xyz.draumaz.kestrel.feature.home.FloatingNav
+import xyz.draumaz.kestrel.ui.BottomFade
+import xyz.draumaz.kestrel.ui.NavPillState
 import androidx.navigation.toRoute
 import xyz.draumaz.kestrel.auth.OAuthFlow
 import xyz.draumaz.kestrel.auth.SessionState
@@ -430,10 +436,19 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     // with its own arrow.
     val threadTakesBack = split != null && navigator.threadPaneActive && detailThreads.isNotEmpty()
 
-    // Stacked across a hinge (the Duo like a little laptop): the floating nav moves down to the
-    // bottom screen, by the system bar, rather than sit on the top screen's edge at the hinge.
+    // Anchors the floating nav pill outside NavHost so it stays fixed across Home ↔ Subreddit.
+    // Stacked across a hinge (laptop posture), it moves to the bottom screen instead.
     val navDock = remember { NavDock() }
     val docked = split?.takeIf { it.stacked && it.hinge }
+    navDock.external = docked != null
+    val currentEntry by controller.currentBackStackEntryAsState()
+    val onNavPage = currentEntry?.destination?.let {
+        it.hasRoute<Route.Home>() || it.hasRoute<Route.Subreddit>()
+    } == true
+    val pillState = navDock.state
+    var lastPill by remember { mutableStateOf<NavPillState?>(null) }
+    if (pillState != null) lastPill = pillState
+    val showPill = onNavPage && pillState != null
 
     // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
     DisposableEffect(controller) {
@@ -451,7 +466,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalPaneSplit provides split,
-        LocalNavDock provides navDock.takeIf { docked != null },
+        LocalNavDock provides navDock,
         LocalOpenThread provides if (split != null) detailThreads.lastOrNull()?.postId else null,
     ) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
@@ -463,20 +478,57 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                     .notePane(navigator, end = false),
             ) {
                 PaneBack(enabled = !threadTakesBack) { AppNavHost(controller, start) }
+                if (docked == null) {
+                    AnimatedVisibility(
+                        visible = showPill,
+                        modifier = Modifier.fillMaxSize(),
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(120)),
+                    ) {
+                        val pill = pillState ?: lastPill
+                        if (pill != null) {
+                            Box(Modifier.fillMaxSize()) {
+                                BottomFade(Modifier.align(Alignment.BottomCenter))
+                                FloatingNav(
+                                    selected = pill.selected,
+                                    unread = pill.unread,
+                                    order = pill.order,
+                                    inboxInProfile = pill.inboxInProfile,
+                                    showLabels = pill.showLabels,
+                                    outline = pill.outline,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .graphicsLayer { translationY = size.height * pill.hideOffset() },
+                                    onSelected = pill.onSelected,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             if (split != null) {
                 // The thread's floating buttons rise above the docked nav (aboveFloatingNav).
-                val dockedNav = docked?.let { navDock.content }
-                CompositionLocalProvider(LocalNavHidden provides if (dockedNav != null) NavShown else null) {
+                val dockedPill = if (docked != null && showPill) pillState else null
+                CompositionLocalProvider(LocalNavHidden provides if (dockedPill != null) NavShown else null) {
                     PaneBack(enabled = threadTakesBack) {
                         ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
                     }
                 }
-                if (docked != null && dockedNav != null) {
+                if (docked != null && dockedPill != null) {
                     // Over the thread pane; it works the main pane, so a touch makes that the one in use.
                     // Only the pill takes touches: the rest of the screen is the thread's.
                     Box(docked.endPane) {
-                        Box(Modifier.align(Alignment.BottomCenter).notePane(navigator, end = false)) { dockedNav() }
+                        Box(Modifier.align(Alignment.BottomCenter).notePane(navigator, end = false)) {
+                            FloatingNav(
+                                selected = dockedPill.selected,
+                                unread = dockedPill.unread,
+                                order = dockedPill.order,
+                                inboxInProfile = dockedPill.inboxInProfile,
+                                showLabels = dockedPill.showLabels,
+                                outline = dockedPill.outline,
+                                onSelected = dockedPill.onSelected,
+                            )
+                        }
                     }
                 }
             }

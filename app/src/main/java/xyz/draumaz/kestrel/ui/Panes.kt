@@ -14,9 +14,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -271,23 +273,36 @@ fun paneSize(): androidx.compose.ui.unit.DpSize {
 fun pageFill(color: androidx.compose.ui.graphics.Color = androidx.compose.material3.MaterialTheme.colorScheme.background): androidx.compose.ui.graphics.Color =
     if (color == androidx.compose.material3.MaterialTheme.colorScheme.surface) androidx.compose.ui.graphics.Color.Transparent else color
 
+/** The floating nav pill's live state, handed up to [NavDock] by the active page. */
+data class NavPillState(
+    val selected: Int,
+    val unread: Int,
+    val order: List<Int>,
+    val inboxInProfile: Boolean,
+    val showLabels: Boolean,
+    val outline: Boolean,
+    val hideOffset: () -> Float,
+    val onSelected: (Int) -> Unit,
+)
+
 /**
- * The floating nav's place on the bottom screen when the panes are stacked across a hinge (the
- * Duo open like a little laptop, a foldable half-open on a table): the feed is on the top screen,
- * but the nav belongs down by your thumbs and the system's own bar. A page that shows the nav
- * hands it here ([LocalNavDock] is non-null only then) instead of drawing it at its own bottom
- * edge, which is the hinge. The latest page to hand one in is the one shown (a subreddit pushed
- * over Home, mid-transition).
+ * Anchors the floating nav pill outside the NavHost so it never duplicates or animates
+ * in/out when navigating between Home and a subreddit. In laptop posture (panes stacked
+ * across a hinge), [external] is true and the pill is drawn on the bottom screen instead
+ * of the main pane's bottom edge.
  */
 class NavDock {
-    private val entries = mutableStateListOf<Pair<Any, @Composable () -> Unit>>()
+    private val entries = mutableStateListOf<Pair<Any, NavPillState>>()
 
-    /** The nav to draw, if a page showing one is open. */
-    val content: (@Composable () -> Unit)? get() = entries.lastOrNull()?.second
+    /** True when the pill lives on the bottom screen (laptop posture), not in the main pane. */
+    var external by mutableStateOf(false)
 
-    fun put(owner: Any, nav: @Composable () -> Unit) {
-        entries.removeAll { it.first === owner }
-        entries.add(owner to nav)
+    /** The active nav pill state (topmost registered page), or null when none. */
+    val state: NavPillState? get() = entries.lastOrNull()?.second
+
+    fun put(owner: Any, state: NavPillState) {
+        val i = entries.indexOfFirst { it.first === owner }
+        if (i >= 0) entries[i] = owner to state else entries.add(owner to state)
     }
 
     fun remove(owner: Any) {
@@ -295,5 +310,5 @@ class NavDock {
     }
 }
 
-/** The bottom screen's [NavDock], while the panes are stacked across a hinge; else null. */
+/** The app's anchored [NavDock], hosted outside the NavHost by KestrelActivity. */
 val LocalNavDock = staticCompositionLocalOf<NavDock?> { null }

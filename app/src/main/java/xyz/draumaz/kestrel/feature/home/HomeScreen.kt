@@ -160,6 +160,8 @@ import xyz.draumaz.kestrel.nav.Route
 import xyz.draumaz.kestrel.ui.Overlays
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
+import xyz.draumaz.kestrel.ui.NavPillState
+import androidx.compose.runtime.SideEffect
 import xyz.draumaz.kestrel.feature.media.findActivity
 
 /** Prefs flag: have we shown the one-time notifications suggestion? */
@@ -241,9 +243,10 @@ fun HomeScreen() {
     val drawer = remember { DrawerState(DrawerValue.Closed) }
     val shellScope = rememberCoroutineScope()
 
-    // Laptop posture: the nav goes to the bottom screen (NavDock), not this pane's bottom edge.
+    // Anchored outside NavHost (NavDock) so the pill stays put when pushing a subreddit.
+    // In laptop posture (dock.external), it lives on the bottom screen, so don't lift snackbars/FABs here.
     val dock = LocalNavDock.current?.takeIf { bottomBar }
-    val navHere = bottomBar && dock == null
+    val navHere = bottomBar && (dock == null || !dock.external)
 
     // Snackbars float above the floating nav while the shell is showing (and it's in this pane).
     LiftSnackbars(navHere)
@@ -387,7 +390,11 @@ fun HomeScreen() {
         allTabs = true
     }
 
-    val navOffset by animateFloatAsState(if (chrome) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
+    val navOffset by animateFloatAsState(
+        if (chrome && drawer.targetValue != DrawerValue.Open) 0f else 1.4f,
+        tween(220, easing = FastOutSlowInEasing),
+        label = "nav",
+    )
     // For the tabs' floating buttons (LocalNavHidden): past 1 the nav only clears its shadow.
     val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
 
@@ -433,18 +440,19 @@ fun HomeScreen() {
         // No fade under the status bar here for Inbox and Profile (#74's): Inbox has its own
         // (#246), and Profile's bar sits at the very top, so it only shaded the search bar (#248).
         if (dock != null) {
-            // On the bottom screen it stays put: scrolling the feed up here doesn't cover it.
-            DockNav(dock) {
-                FloatingNav(
+            DockNav(
+                dock,
+                NavPillState(
                     selected = index,
                     unread = unread,
                     order = order,
                     inboxInProfile = settings.inboxInProfile,
                     showLabels = settings.navLabels,
                     outline = settings.navOutline,
+                    hideOffset = { navOffset },
                     onSelected = ::selectTab,
-                )
-            }
+                ),
+            )
         } else if (bottomBar) {
         // The fade behind the nav; it stays when the nav hides.
         xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
@@ -466,13 +474,13 @@ fun HomeScreen() {
     }
 }
 
-/** Hands [nav] to the bottom screen's [dock] while this page shows it (see NavDock). */
+/** Hands this page's pill [state] to the anchored [dock] while this page is active. */
 @Composable
-private fun DockNav(dock: NavDock, nav: @Composable () -> Unit) {
-    val latest by rememberUpdatedState(nav)
+private fun DockNav(dock: NavDock, state: NavPillState) {
     val owner = remember { Any() }
+    SideEffect { dock.put(owner, state) }
     DisposableEffect(dock) {
-        dock.put(owner) { latest() }
+        dock.put(owner, state)
         onDispose { dock.remove(owner) }
     }
 }
@@ -501,34 +509,45 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
     val nav = LocalNavigator.current
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val bottomBar = settings.navStyle != 1
-    // Laptop posture: on the bottom screen instead (NavDock), as on Home.
+    // Anchored outside NavHost (NavDock) so the pill stays put across Home ↔ Subreddit.
     val dock = LocalNavDock.current?.takeIf { bottomBar }
-    LiftSnackbars(bottomBar && dock == null)
+    val navHere = bottomBar && (dock == null || !dock.external)
+    LiftSnackbars(navHere)
     val navOffset by animateFloatAsState(if (shown) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
     val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
-    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { bottomBar && dock == null }) {
+    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { navHere }) {
         Box(Modifier.fillMaxSize()) {
             content()
             if (bottomBar) {
                 val unread by app.inbox.unreadCount.collectAsStateWithLifecycle()
                 val signedIn = app.session.session?.anonymous == false
-                val pill: @Composable (Modifier) -> Unit = { modifier ->
+                val order = tabOrder(settings, signedIn)
+                if (dock != null) {
+                    DockNav(
+                        dock,
+                        NavPillState(
+                            selected = 0,
+                            unread = unread,
+                            order = order,
+                            inboxInProfile = settings.inboxInProfile,
+                            showLabels = settings.navLabels,
+                            outline = settings.navOutline,
+                            hideOffset = { navOffset },
+                            onSelected = nav::openTabFromSideBar,
+                        ),
+                    )
+                } else {
+                    xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
                     FloatingNav(
                         selected = 0,
                         unread = unread,
-                        order = tabOrder(settings, signedIn),
+                        order = order,
                         inboxInProfile = settings.inboxInProfile,
                         showLabels = settings.navLabels,
                         outline = settings.navOutline,
-                        modifier = modifier,
+                        modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = size.height * navOffset },
                         onSelected = nav::openTabFromSideBar,
                     )
-                }
-                if (dock != null) {
-                    DockNav(dock) { pill(Modifier) }
-                } else {
-                    xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
-                    pill(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = size.height * navOffset })
                 }
             }
         }
@@ -932,7 +951,7 @@ private fun KeepAliveTabs(
  * a finger along it moves the selection from tab to tab.
  */
 @Composable
-private fun FloatingNav(
+internal fun FloatingNav(
     selected: Int,
     unread: Int,
     order: List<Int>,
