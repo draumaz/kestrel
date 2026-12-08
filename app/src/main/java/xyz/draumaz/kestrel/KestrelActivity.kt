@@ -165,6 +165,7 @@ import xyz.draumaz.kestrel.feature.home.LocalNavHidden
 import xyz.draumaz.kestrel.ui.LocalOpenThread
 import xyz.draumaz.kestrel.ui.PaneSplit
 import xyz.draumaz.kestrel.ui.SplitPaneHandle
+import xyz.draumaz.kestrel.ui.SplitRatioState
 import xyz.draumaz.kestrel.ui.rememberPaneSplit
 import xyz.draumaz.kestrel.ui.rememberSplitRatioState
 import xyz.draumaz.kestrel.ui.rememberUnfold
@@ -416,6 +417,19 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     val unfold = rememberUnfold(split)
     // The threads open in the end pane, so they can move to the main pane if it goes away.
     val detailThreads = remember { mutableStateListOf<Route.Post>() }
+    // Auto-glide the resizable split to 25/75 when opening the first post, and back to 50/50 when none are open.
+    val hasThread = detailThreads.isNotEmpty()
+    var hadThread by remember { mutableStateOf(hasThread) }
+    LaunchedEffect(hasThread, split?.resizable) {
+        if (split?.resizable == true && !splitRatio.dragging) {
+            if (hasThread && !hadThread) {
+                splitRatio.animateTo(SplitRatioState.FirstPostRatio)
+            } else if (!hasThread && hadThread) {
+                splitRatio.animateTo(SplitRatioState.EmptyThreadRatio)
+            }
+        }
+        hadThread = hasThread
+    }
     LaunchedEffect(split != null) {
         if (split != null) {
             // Spanned (or the window widened): threads on top of the main pane move across.
@@ -474,6 +488,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     ) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Box(Modifier.fillMaxSize()) {
+            // In seamless resizable two-pane, the nav pill anchors at full-window BottomCenter
+            // so it never moves or gets clipped when resizing panes; on a physical hinge it stays
+            // in startPane (side-by-side) or endPane (laptop posture) so it never straddles the hinge.
+            val pillInStartPane = split != null && split.hinge && !split.stacked
+            val pillInWindow = split == null || split.resizable
             // Always this one Box, split or not, so spanning never recreates the app's pages.
             Box(
                 (split?.startPane ?: Modifier.fillMaxSize())
@@ -481,7 +500,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                     .notePane(navigator, end = false),
             ) {
                 PaneBack(enabled = !threadTakesBack) { AppNavHost(controller, start) }
-                if (docked == null) {
+                if (pillInStartPane) {
                     AnimatedVisibility(
                         visible = showPill,
                         modifier = Modifier.fillMaxSize(),
@@ -510,9 +529,9 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 }
             }
             if (split != null) {
-                // The thread's floating buttons rise above the docked nav (aboveFloatingNav).
+                // The thread's floating buttons rise above the docked/centered nav (aboveFloatingNav).
                 val dockedPill = if (docked != null && showPill) pillState else null
-                CompositionLocalProvider(LocalNavHidden provides if (dockedPill != null) NavShown else null) {
+                CompositionLocalProvider(LocalNavHidden provides if ((docked != null || split.resizable) && showPill) NavShown else null) {
                     PaneBack(enabled = threadTakesBack) {
                         ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
                     }
@@ -540,6 +559,37 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                         state = splitRatio,
                         modifier = Modifier.align(Alignment.CenterStart),
                     )
+                }
+            }
+            if (pillInWindow) {
+                val fixedInTwoPane = split?.resizable == true
+                AnimatedVisibility(
+                    visible = showPill,
+                    modifier = Modifier.fillMaxSize(),
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                ) {
+                    val pill = pillState ?: lastPill
+                    if (pill != null) {
+                        Box(Modifier.fillMaxSize()) {
+                            BottomFade(Modifier.align(Alignment.BottomCenter))
+                            FloatingNav(
+                                selected = pill.selected,
+                                unread = pill.unread,
+                                order = pill.order,
+                                inboxInProfile = pill.inboxInProfile,
+                                showLabels = pill.showLabels,
+                                outline = pill.outline,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .notePane(navigator, end = false)
+                                    .graphicsLayer {
+                                        translationY = if (fixedInTwoPane) 0f else size.height * pill.hideOffset()
+                                    },
+                                onSelected = pill.onSelected,
+                            )
+                        }
+                    }
                 }
             }
             // Media viewers: a transparent overlay above the current screen. Across a hinge, on

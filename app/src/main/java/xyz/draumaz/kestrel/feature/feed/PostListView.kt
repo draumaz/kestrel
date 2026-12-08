@@ -18,7 +18,10 @@ import androidx.compose.ui.unit.Dp
 import xyz.draumaz.kestrel.ui.RefreshBox
 import xyz.draumaz.kestrel.ui.Loading
 import xyz.draumaz.kestrel.core.timeAgoPhrase
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -811,9 +814,12 @@ val SortBarSlot = 52.dp
 private suspend fun showSortSheet(sort: PostSort, time: TopTime, onPick: (PostSort, TopTime?) -> Unit, sorts: List<PostSort>) {
     val pick = Overlays.show<Pair<PostSort, TopTime?>> { done ->
         var chosen by remember { mutableStateOf(sort) }
-        ModalBottomSheet(onDismissRequest = { done(null) }) {
+        ModalBottomSheet(
+            onDismissRequest = { done(null) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
             TapGuard {
-                Column(Modifier.navigationBarsPadding().animateContentSize()) {
+                Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().animateContentSize()) {
                     MenuLabel("Sort posts by")
                     MenuGroup {
                         for (s in sorts) item(s.label, iconFor(s), selected = s == chosen) {
@@ -836,9 +842,12 @@ private suspend fun showSortSheet(sort: PostSort, time: TopTime, onPick: (PostSo
 /** Top's time range (#181). */
 @OptIn(ExperimentalMaterial3Api::class)
 internal suspend fun pickTopTime(time: TopTime): TopTime? = Overlays.show<TopTime> { done ->
-    ModalBottomSheet(onDismissRequest = { done(null) }) {
+    ModalBottomSheet(
+        onDismissRequest = { done(null) },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         TapGuard {
-            Column(Modifier.navigationBarsPadding()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 MenuLabel("Top posts from")
                 MenuGroup {
                     for (t in TopTime.entries) item(t.label, iconFor(t), selected = t == time) { done(t) }

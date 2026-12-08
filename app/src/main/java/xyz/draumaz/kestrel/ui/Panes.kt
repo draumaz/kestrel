@@ -4,6 +4,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -59,9 +61,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.feature.feed.Haptics
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
@@ -167,13 +172,73 @@ class SplitRatioState(
         persist(settled)
     }
 
+    /** Smoothly glides the split handle to [target] (cancels if the user starts dragging). */
+    suspend fun animateTo(target: Float) {
+        val clamped = target.coerceIn(SplitRatioMin, SplitRatioMax)
+        rawRatio = clamped
+        animate(
+            initialValue = ratio,
+            targetValue = clamped,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = 360f,
+                visibilityThreshold = 0.0005f,
+            ),
+        ) { value, _ ->
+            if (!dragging) ratio = value
+        }
+    }
+
+    /**
+     * Kinetic release: carries the finger's [ratioVelocity] into a bouncy spring (akin to Android's
+     * system split-screen divider). Fast flicks snap to the next detent (25% / 50% / 75%) in the
+     * flick direction; gentle releases settle where dropped (with the 50% center magnet).
+     */
+    suspend fun flingAndSettle(ratioVelocity: Float, onSnap: () -> Unit) {
+        val target = flingTarget(rawRatio, ratioVelocity)
+        rawRatio = target
+        dragging = false
+        persist(target)
+        val isDetent = target == SplitRatioMin || target == 0.5f || target == SplitRatioMax
+        if (isDetent && abs(ratio - target) > 0.01f) onSnap()
+        animate(
+            initialValue = ratio,
+            targetValue = target,
+            initialVelocity = ratioVelocity.coerceIn(-4.5f, 4.5f),
+            animationSpec = spring(
+                dampingRatio = 0.66f,
+                stiffness = 360f,
+                visibilityThreshold = 0.0005f,
+            ),
+        ) { value, _ ->
+            if (!dragging) ratio = value
+        }
+    }
+
     companion object {
-        const val SplitRatioMin = 0.3f
-        const val SplitRatioMax = 0.7f
+        const val SplitRatioMin = 0.25f
+        const val SplitRatioMax = 0.75f
+        /** Elastic overshoot bounds while the bouncy spring settles at 25% or 75%. */
+        const val ElasticMin = 0.20f
+        const val ElasticMax = 0.80f
         const val DefaultSplitRatio = 0.42f
+        const val FirstPostRatio = 0.25f
+        const val EmptyThreadRatio = 0.5f
+        private const val FlingVelocityThreshold = 0.6f
 
         fun snapToCenter(value: Float): Float =
             if (value in 0.47f..0.53f) 0.5f else value
+
+        fun flingTarget(current: Float, velocity: Float): Float {
+            if (abs(velocity) < FlingVelocityThreshold) return snapToCenter(current)
+            val projected = (current + velocity * 0.16f).coerceIn(SplitRatioMin, SplitRatioMax)
+            val detents = floatArrayOf(SplitRatioMin, 0.5f, SplitRatioMax)
+            return if (velocity > 0f) {
+                detents.firstOrNull { it >= projected - 0.06f && it > current - 0.02f } ?: SplitRatioMax
+            } else {
+                detents.lastOrNull { it <= projected + 0.06f && it < current + 0.02f } ?: SplitRatioMin
+            }
+        }
     }
 }
 
@@ -204,6 +269,8 @@ fun SplitPaneHandle(
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    var flingJob by remember { mutableStateOf<Job?>(null) }
     val usablePx = with(density) { (split.start + split.end).toPx() }
     var pressed by remember { mutableStateOf(false) }
     val active = pressed || state.dragging
@@ -252,8 +319,17 @@ fun SplitPaneHandle(
                 state = rememberDraggableState { delta ->
                     if (usablePx > 0f && state.dragBy(delta / usablePx)) Haptics.tap(view)
                 },
-                onDragStarted = { state.startDrag() },
-                onDragStopped = { state.endDrag() },
+                onDragStarted = {
+                    flingJob?.cancel()
+                    state.startDrag()
+                },
+                onDragStopped = { velocity ->
+                    val ratioVelocity = if (usablePx > 0f) (if (rtl) -velocity else velocity) / usablePx else 0f
+                    flingJob?.cancel()
+                    flingJob = scope.launch {
+                        state.flingAndSettle(ratioVelocity) { Haptics.tap(view) }
+                    }
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -322,7 +398,7 @@ fun rememberPaneSplit(customRatio: Float? = null): PaneSplit? {
                     } else {
                         val gap = SplitHandleGap
                         val usable = (width - gap).coerceAtLeast(0.dp)
-                        val ratio = (customRatio ?: 0.5f).coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
+                        val ratio = (customRatio ?: 0.5f).coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax)
                         val start = usable * ratio
                         PaneSplit(start, gap, usable - start, resizable = true)
                     }
@@ -336,7 +412,7 @@ fun rememberPaneSplit(customRatio: Float? = null): PaneSplit? {
                     val gap = SplitHandleGap
                     val usable = (width - gap).coerceAtLeast(0.dp)
                     val ratio = (customRatio ?: SplitRatioState.DefaultSplitRatio)
-                        .coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
+                        .coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax)
                     val start = usable * ratio
                     PaneSplit(start, gap, usable - start, resizable = true)
                 }
