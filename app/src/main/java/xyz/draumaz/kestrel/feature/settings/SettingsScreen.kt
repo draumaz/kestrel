@@ -1,5 +1,7 @@
 package xyz.draumaz.kestrel.feature.settings
 
+import androidx.compose.material.icons.rounded.FiberNew
+import xyz.draumaz.kestrel.ui.groupRowClip
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -99,6 +101,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
@@ -135,7 +139,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ThumbsUpDown
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -893,7 +897,11 @@ fun SettingsList(
         // Its preview is a sample thread.
         add(Entry("d:sub-comments", null) { previewable("d:sub-comments", "Comments") })
         add(Entry("t:Comments size", "Comments text size font bigger smaller") {
-            TextScaleRow("Comments", s.commentTextScale, ctrl::setCommentTextScale)
+            TextScaleRow("Comment body", s.commentTextScale, ctrl::setCommentTextScale)
+        })
+        // How comments look, with their sample thread (#400): moved here from Posts & comments.
+        add(Entry("t:Comment style", "Comment style ${s.commentStyle.label} same as posts cards calm comments") {
+            InlineChoice("Comment style", null, CommentStyle.entries.map { Choice(it, it.label) }, s.commentStyle, onSelect = ctrl::setCommentStyle)
         })
         // How round comments' cards and Calm thread containers are, in every comment style (#331),
         // with Comments so its sample thread shows it (#349).
@@ -918,6 +926,30 @@ fun SettingsList(
                 },
             )
         })
+        // Glow (and on the thread's post too), the edge line it replaced, or nothing (#141);
+        // was "Mark what you voted on" (#400).
+        add(Entry("t:Vote indicator", "Vote indicator mark what you voted on glow edge line off upvote downvote") {
+            val current = if (!s.voteEdge) 0 else if (s.voteGlow) 1 else 2
+            InlineChoice(
+                "Vote indicator", null,
+                listOf(Choice(1, "Glow"), Choice(2, "Edge line"), Choice(0, "Off")), current,
+                subtitle = when (current) {
+                    1 -> "A soft glow in the vote's color on what you voted on, the post too"
+                    2 -> "A line in the vote's color down the comment's side"
+                    else -> "Nothing marks what you voted on"
+                },
+                onSelect = { v ->
+                    ctrl.setVoteEdge(v != 0)
+                    if (v != 0) ctrl.setVoteGlow(v == 1)
+                },
+            )
+        })
+        switch(
+            "Comment buttons only on tap",
+            if (s.tapToCollapse) "Vote, Reply and the rest show when you long-press a comment; the score stays by its time"
+            else "Vote, Reply and the rest show when you tap a comment; the score stays by its time",
+            Icons.Rounded.TouchApp, s.commentButtonsOnTap, ctrl::setCommentButtonsOnTap,
+        )
         // …and theirs the floating chips.
         add(Entry("d:sub-chips", null) { previewable("d:sub-chips", "Floating filter chips") })
         switch(
@@ -1049,10 +1081,6 @@ fun SettingsList(
 
         // ---------------------------------------------------------------- Posts & comments
         section("Posts & comments")
-        tile("Comment style", s.commentStyle.label, Icons.Outlined.ModeComment, onClick = launch {
-            pickOption(CommentStyle.entries.map { PickOption(it, it.label) }, s.commentStyle)
-                ?.let(ctrl::setCommentStyle)
-        })
         tile(
             "Default comment sort",
             COMMENT_SORTS.firstOrNull { it.first == s.defaultCommentSort }?.second ?: s.defaultCommentSort,
@@ -1076,25 +1104,6 @@ fun SettingsList(
             "Collapsing a comment keeps its own text and hides its replies",
             Icons.Rounded.UnfoldLess, s.collapseRepliesOnly, ctrl::setCollapseRepliesOnly,
         )
-        switch(
-            "Comment buttons only on tap",
-            if (s.tapToCollapse) "Vote, Reply and the rest show when you long-press a comment; the score stays by its time"
-            else "Vote, Reply and the rest show when you tap a comment; the score stays by its time",
-            Icons.Rounded.TouchApp, s.commentButtonsOnTap, ctrl::setCommentButtonsOnTap,
-        )
-        // Glow (and on the thread's post too), the edge line it replaced, or nothing (#141).
-        val voteMarks = listOf(
-            PickOption(1, "Glow", subtitle = "A soft glow in the vote's color, on the post too"),
-            PickOption(2, "Edge line", subtitle = "A line in the vote's color down the comment's side"),
-            PickOption(0, "Off"),
-        )
-        val voteMark = if (!s.voteEdge) 0 else if (s.voteGlow) 1 else 2
-        tile("Mark what you voted on", voteMarks.first { it.value == voteMark }.label, Icons.Rounded.ThumbsUpDown, onClick = launch {
-            pickOption(voteMarks, voteMark)?.let {
-                ctrl.setVoteEdge(it != 0)
-                if (it != 0) ctrl.setVoteGlow(it == 1)
-            }
-        })
         tile(
             "Collapse low-scoring comments",
             s.collapseBelowScore?.let { "Comments below $it points start collapsed" } ?: "Off",
@@ -1175,6 +1184,26 @@ fun SettingsList(
             "Jump to your comments button",
             "Show a button in threads to jump between your own comments",
             Icons.Rounded.Person, s.threadJumpMine, ctrl::setThreadJumpMine,
+        )
+        switch(
+            "New comments button",
+            "In a thread you've read before, the \"X new\" button that steps through the comments added since",
+            Icons.Rounded.FiberNew, s.threadJumpNew, ctrl::setThreadJumpNew,
+        )
+        switch(
+            "OP and NEW badges",
+            "Beside commenters' names: the post's author, and a dot on comments added since your last visit",
+            Icons.Outlined.Label, s.commentBadges, ctrl::setCommentBadges,
+        )
+        switch(
+            "User flairs in comments",
+            "A commenter's flair in that community, beside their name",
+            Icons.Outlined.Sell, s.userFlairsComments, ctrl::setUserFlairsComments,
+        )
+        switch(
+            "User flairs on posts",
+            "The poster's flair beside their name, on post cards and the post page",
+            Icons.Outlined.Sell, s.userFlairsPosts, ctrl::setUserFlairsPosts,
         )
         divider("posts")
 
@@ -1641,14 +1670,7 @@ fun SettingsList(
                 Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, bottom = if (last) 0.dp else 2.dp)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = if (first) 24.dp else 4.dp,
-                            topEnd = if (first) 24.dp else 4.dp,
-                            bottomStart = if (last) 24.dp else 4.dp,
-                            bottomEnd = if (last) 24.dp else 4.dp,
-                        ),
-                    )
+                    .groupRowClip(first, last)
                     .background(cs.surfaceContainerLow),
             ) { e.content() }
         }

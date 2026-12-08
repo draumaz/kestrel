@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.inbox
 
+import xyz.draumaz.kestrel.ui.groupRowClip
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -62,7 +63,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Reply
@@ -135,7 +135,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -526,11 +525,9 @@ private fun open(nav: AppNavigator, item: InboxItem) {
  * A row's place in a connected group, as Search's and Settings': round only where the group
  * starts or ends. [side]: the gap to the screen's edges (a list with its own padding needs less).
  */
-internal fun Modifier.inGroup(i: Int, count: Int, side: Dp = 12.dp): Modifier {
-    val top = if (i == 0) 24.dp else 4.dp
-    val bottom = if (i == count - 1) 24.dp else 4.dp
-    return padding(start = side, end = side, bottom = 2.dp).clip(RoundedCornerShape(top, top, bottom, bottom))
-}
+@Composable
+internal fun Modifier.inGroup(i: Int, count: Int, side: Dp = 12.dp): Modifier =
+    padding(start = side, end = side, bottom = 2.dp).groupRowClip(i == 0, i == count - 1)
 
 /** A subreddit's picture with [author]'s on its corner, ringed in the row's [bg] (#315, #321). */
 @Composable

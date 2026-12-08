@@ -1,5 +1,7 @@
 package xyz.draumaz.kestrel.feature.home
 
+import xyz.draumaz.kestrel.ui.rememberPressShape
+import xyz.draumaz.kestrel.ui.groupRowClip
 import xyz.draumaz.kestrel.ui.SearchIcon
 import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.feature.feed.HidingTopBar
@@ -53,15 +55,10 @@ import xyz.draumaz.kestrel.ui.subredditName
 import xyz.draumaz.kestrel.state.RecentSubreddit
 import xyz.draumaz.kestrel.ui.ToggleIcon
 import xyz.draumaz.kestrel.ui.PickOneMenu
-import xyz.draumaz.kestrel.ui.connectedShapes
 import xyz.draumaz.kestrel.ui.ConnectedGap
 import xyz.draumaz.kestrel.ui.RefreshBox
 import xyz.draumaz.kestrel.ui.Loading
 import xyz.draumaz.kestrel.ui.keyTapHaptic
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.Arrangement
@@ -302,13 +299,17 @@ internal fun ExploreTab(selected: Boolean = true) {
                 item(key = if (popular) "popular" else "all") {
                     Row(Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp)) {
                         val count = if (popular && all) 2 else 1
-                        val first = if (count == 1) CircleShape else connectedShapes(0, 2).shape
-                        val last = if (count == 1) CircleShape else connectedShapes(1, 2).shape
+                        // Connected, their inner corners tightening when pressed as the vote buttons' (#404).
+                        val firstPress = remember { MutableInteractionSource() }
+                        val lastPress = remember { MutableInteractionSource() }
+                        val first = calmSegmentShape(26.dp, if (count == 1) 26.dp else 8.dp, 26.dp, false, firstPress)
+                        val last = calmSegmentShape(if (count == 1) 26.dp else 8.dp, 26.dp, 26.dp, false, lastPress)
                         if (popular) {
                             OutlinedButton(
                                 onClick = { nav.openSubreddit("popular") },
                                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
                                 shape = first,
+                                interactionSource = firstPress,
                             ) {
                                 Icon(Icons.Rounded.LocalFireDepartment, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -323,6 +324,7 @@ internal fun ExploreTab(selected: Boolean = true) {
                                 onClick = { if (postsAll) nav.push(Route.Frontpage) else nav.openSubreddit("all") },
                                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
                                 shape = last,
+                                interactionSource = lastPress,
                             ) {
                                 Icon(if (postsAll) Icons.Rounded.Home else Icons.Rounded.Public, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -349,7 +351,9 @@ internal fun ExploreTab(selected: Boolean = true) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 items(multiList, key = { it.path.ifEmpty { it.name } }) { m ->
+                                    val press = rememberPressShape(16.dp)
                                     AssistChip(
+                                        interactionSource = press.source,
                                         onClick = {
                                             val parts = m.path.split('/').filter { it.isNotEmpty() }
                                             val user = if (parts.size >= 4) parts[1] else currentUser()
@@ -359,18 +363,20 @@ internal fun ExploreTab(selected: Boolean = true) {
                                         leadingIcon = {
                                             Icon(Icons.Rounded.DynamicFeed, null, Modifier.size(18.dp), tint = cs.onSecondaryContainer)
                                         },
-                                        shape = CircleShape,
+                                        shape = press.shape,
                                         border = null,
                                         colors = AssistChipDefaults.assistChipColors(containerColor = cs.surfaceContainerHigh),
                                     )
                                 }
                                 if (!anonymous) {
                                     item(key = "new_multi") {
+                                        val press = rememberPressShape(16.dp)
                                         AssistChip(
+                                            interactionSource = press.source,
                                             onClick = { scope.launch { createMulti(currentUser()) } },
                                             label = { Text("New feed") },
                                             leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = cs.onSecondaryContainer) },
-                                            shape = CircleShape,
+                                            shape = press.shape,
                                             border = null,
                                             colors = AssistChipDefaults.assistChipColors(containerColor = cs.surfaceContainerHigh),
                                         )
@@ -544,14 +550,11 @@ private fun Modifier.inSection(first: Boolean, last: Boolean): Modifier {
  * corners round only where the list starts or ends, as History's and Settings' rows.
  */
 @Composable
-private fun Modifier.segment(first: Boolean, last: Boolean): Modifier {
-    val top = if (first) 24.dp else 4.dp
-    val bottom = if (last) 24.dp else 4.dp
-    return padding(start = 12.dp, end = 12.dp, bottom = if (last) 0.dp else 2.dp)
+private fun Modifier.segment(first: Boolean, last: Boolean): Modifier =
+    padding(start = 12.dp, end = 12.dp, bottom = if (last) 0.dp else 2.dp)
         .fillMaxWidth()
-        .clip(RoundedCornerShape(top, top, bottom, bottom))
+        .groupRowClip(first, last)
         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-}
 
 private fun currentUser(): String = app.session.username
 

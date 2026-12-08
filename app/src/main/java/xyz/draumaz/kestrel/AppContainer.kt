@@ -92,6 +92,8 @@ class AppContainer(val context: Context) {
     val contentFilters = ContentFiltersStore(prefs)
     val offline = OfflineStore(context, prefs, repository)
     val drafts = Drafts(prefs) { session.username }
+    /** Users you've coloured (#406), on this device. */
+    val userColors = xyz.draumaz.kestrel.state.UserColors(prefs)
     val savedSearches = xyz.draumaz.kestrel.state.SavedSearches(prefs) { session.username }
     val notificationLog = xyz.draumaz.kestrel.feature.inbox.NotificationLog(prefs)
 

@@ -1,5 +1,7 @@
 package xyz.draumaz.kestrel.feature.inbox
 
+import xyz.draumaz.kestrel.ui.rememberPressShape
+import xyz.draumaz.kestrel.ui.sendingButtonColors
 import androidx.compose.material3.LocalContentColor
 import xyz.draumaz.kestrel.ui.Loading
 import androidx.compose.foundation.layout.Arrangement
@@ -133,7 +135,8 @@ fun ComposeMessageScreen(to: String?) {
                     IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
                 actions = {
-                    Button(onClick = ::send, enabled = !busy && !attaching && redditLength(body.text.trim()) <= COMMENT_LIMIT, modifier = Modifier.padding(end = 8.dp)) {
+                    val press = rememberPressShape(20.dp)
+                    Button(onClick = ::send, enabled = !busy && !attaching && redditLength(body.text.trim()) <= COMMENT_LIMIT, modifier = Modifier.padding(end = 8.dp), colors = sendingButtonColors(busy), interactionSource = press.source, shape = press.shape) {
                         if (busy) Loading(Modifier.size(24.dp), color = LocalContentColor.current) else Text("Send")
                     }
                 },

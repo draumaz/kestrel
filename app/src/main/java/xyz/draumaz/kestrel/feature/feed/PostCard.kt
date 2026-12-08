@@ -1,5 +1,12 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import xyz.draumaz.kestrel.ui.appendName
+import xyz.draumaz.kestrel.ui.namePillContent
+import xyz.draumaz.kestrel.ui.userPillText
+import xyz.draumaz.kestrel.ui.nameThen
+import xyz.draumaz.kestrel.ui.userColor
+import xyz.draumaz.kestrel.ui.userPill
+import xyz.draumaz.kestrel.ui.pressShown
 import xyz.draumaz.kestrel.ui.theme.corner
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.offset
@@ -18,6 +25,7 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import xyz.draumaz.kestrel.model.UserFlair
 import xyz.draumaz.kestrel.feature.media.GalleryM3Carousel
+import xyz.draumaz.kestrel.feature.media.RevealedMedia
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import xyz.draumaz.kestrel.ui.keyTapHaptic
@@ -94,7 +102,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ripple
 import xyz.draumaz.kestrel.ui.PRESSED_CORNER
 import xyz.draumaz.kestrel.ui.pressMorphShape
@@ -668,8 +675,8 @@ private fun BannerMedia(p: Post, a: PostActions, s: Settings, height: Dp) {
         return
     }
     val url = feedImageUrl(p, s)
-    // Inline autoplay for videos (when enabled and not NSFW-blurred).
-    if (playsInline(p) && !blur && autoplayNow(s)) {
+    // Inline autoplay for videos (when enabled and not NSFW-blurred, or once revealed, #418).
+    if (playsInline(p) && (!blur || p.id in RevealedMedia.ids) && autoplayNow(s)) {
         val vurl = postVideoUrl(p)
         if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
             // The full-screen player grows out of the clip and back (#326).
@@ -768,19 +775,21 @@ private fun Header(p: Post, a: PostActions, s: Settings) {
         }
         // Tapping the "u/author" part of the header opens their profile; the
         // rest opens the subreddit.
-        val text = remember(p.id, cs, s.subredditPrefix) {
+        val tint = userColor(p.author)
+        val text = remember(p.id, cs, s.subredditPrefix, tint) {
             buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = cs.onSurface)) {
                     append(subredditName(p.subredditPrefixed.ifEmpty { p.subreddit }, s.subredditPrefix))
                 }
                 append("  ·  ")
-                withLink(LinkAnnotation.Clickable("author") { a.openAuthor() }) { append(userName(p.author, s.subredditPrefix)) }
+                withLink(LinkAnnotation.Clickable("author") { a.openAuthor() }) { appendName(userName(p.author, s.subredditPrefix), tint) }
                 append("  ·  ${timeAgo(p.createdUtc)}")
             }
         }
         Text(
             text,
             Modifier.weight(1f).clickable(onClick = a::openSubreddit),
+            inlineContent = namePillContent(userName(p.author, s.subredditPrefix), tint, 13.sp, onClick = a::openAuthor),
             fontSize = 13.sp,
             color = cs.onSurfaceVariant,
             maxLines = 1,
@@ -990,7 +999,7 @@ private fun MediaPreview(p: Post, a: PostActions, s: Settings, radius: Dp = 16.d
     val aspect = if (w != null && h != null && h > 0) w.toFloat() / h else 16f / 9f
     // Inline autoplay for videos (when enabled and not NSFW-blurred), as in
     // the Cards and Calm layouts — Default only ever showed the poster.
-    if (playsInline(p) && !blurOf(p, s) && autoplayNow(s)) {
+    if (playsInline(p) && (!blurOf(p, s) || p.id in RevealedMedia.ids) && autoplayNow(s)) {
         val vurl = postVideoUrl(p)
         if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
             // The full-screen player grows out of the clip and back (#326).
@@ -1604,14 +1613,22 @@ private fun CalmHeader(p: Post, a: PostActions, s: Settings) {
                     )
                 }
             } else {
-                Text(
-                    "${userName(p.author)} · ${timeAgo(p.createdUtc)}",
-                    Modifier.clickable(onClick = a::openAuthor),
-                    fontSize = 12.sp,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        nameThen(userName(p.author), " · ${timeAgo(p.createdUtc)}", userColor(p.author)),
+                        Modifier.clickable(onClick = a::openAuthor),
+                        inlineContent = namePillContent(userName(p.author), userColor(p.author), 12.sp),
+                        fontSize = 12.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // The poster's flair in this community (#415); it gives way to the name.
+                    p.authorFlair?.takeIf { s.userFlairsPosts }?.let {
+                        Spacer(Modifier.width(6.dp))
+                        xyz.draumaz.kestrel.feature.post.FlairChip(it, Modifier.weight(1f, fill = false))
+                    }
+                }
             }
         }
         if (p.stickied) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = cs.primary)
@@ -1678,8 +1695,8 @@ private fun CalmMedia(p: Post, a: PostActions, s: Settings, shape: androidx.comp
             return@BoxWithConstraints
         }
         val url = feedImageUrl(p, s)
-        // Inline autoplay for videos (when enabled and not NSFW-blurred).
-        if (playsInline(p) && !blur && autoplayNow(s)) {
+        // Inline autoplay for videos (when enabled and not NSFW-blurred, or once revealed, #418).
+        if (playsInline(p) && (!blur || p.id in RevealedMedia.ids) && autoplayNow(s)) {
             val vurl = postVideoUrl(p)
             if (vurl.isNotEmpty() && !vurl.lowercase().endsWith(".gif")) {
                 // The full-screen player grows out of the clip and back (#326).
@@ -1802,6 +1819,32 @@ fun CalmPill(icon: ImageVector, label: String, onClick: (() -> Unit)?, height: D
     }
 }
 
+/**
+ * A count joined to a button after it, as the vote group (#402): the post page's comment
+ * count and the comments' sort. Only the button takes taps.
+ */
+@Composable
+fun CalmCountGroup(
+    icon: ImageVector,
+    label: String,
+    buttonIcon: ImageVector,
+    buttonLabel: String,
+    onButton: () -> Unit,
+    height: Dp = 36.dp,
+    iconSize: Dp = 17.dp,
+    hPad: Dp = 11.dp,
+) {
+    val r = height / 2
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        CalmSegment(r, 6.dp, null, height, hPad, null, null) { fg ->
+            Icon(icon, null, Modifier.size(iconSize), tint = fg)
+            Spacer(Modifier.width(4.dp))
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg)
+        }
+        CalmSegment(6.dp, r, null, height, hPad, null, onButton) { fg -> Icon(buttonIcon, buttonLabel, Modifier.size(iconSize), tint = fg) }
+    }
+}
+
 /** One tonal segment, [start] / [end] its corners; [tint] (a vote colour) fills it, as the vote swipe does (#93). */
 @Composable
 private fun CalmSegment(
@@ -1849,7 +1892,8 @@ private fun CalmSegment(
  */
 @Composable
 internal fun calmSegmentShape(start: Dp, end: Dp, full: Dp, on: Boolean, interaction: InteractionSource): Shape {
-    val pressed by interaction.collectIsPressedAsState()
+    // At least a moment, so a quick tap shows too (#392).
+    val pressed = pressShown(interaction)
     val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     fun corner(c: Dp) = when {
         // A round outer end squares off part way too while pressed (#361), as M3 Expressive's buttons.
@@ -2010,7 +2054,8 @@ private fun CompactSnippet(p: Post, s: Settings) {
 private fun CompactMeta(p: Post, a: PostActions, s: Settings) {
     val cs = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val text = remember(p.id, s.subredditPrefix) {
+        val tint = userColor(p.author)
+        val text = remember(p.id, s.subredditPrefix, tint) {
             // Plain secondary text, still tappable: links are underlined by default.
             val plain = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.None))
             buildAnnotatedString {
@@ -2018,12 +2063,16 @@ private fun CompactMeta(p: Post, a: PostActions, s: Settings) {
                     append(subredditName(p.subredditPrefixed.ifEmpty { p.subreddit }, s.subredditPrefix))
                 }
                 append(" · ")
-                withLink(LinkAnnotation.Clickable("author", plain) { a.openAuthor() }) { append(userName(p.author, s.subredditPrefix)) }
+                withLink(LinkAnnotation.Clickable("author", plain) { a.openAuthor() }) { appendName(userName(p.author, s.subredditPrefix), tint) }
                 append(" · ${timeAgo(p.createdUtc)}")
                 if (p.type != PostType.SELF && p.domain.isNotEmpty() && !p.domain.startsWith("self.")) append(" · ${p.domain}")
             }
         }
-        Text(text, Modifier.weight(1f), fontSize = 12.5.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text, Modifier.weight(1f),
+            inlineContent = namePillContent(userName(p.author, s.subredditPrefix), tint, 12.5.sp, onClick = a::openAuthor),
+            fontSize = 12.5.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         CompactTags(p)
     }
 }
@@ -2045,15 +2094,22 @@ private fun PosterHeader(p: Post, a: PostActions, s: Settings) {
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                userName(p.author),
-                Modifier.clickable(onClick = a::openAuthor),
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    userName(p.author),
+                    Modifier.clickable(onClick = a::openAuthor).userPill(userColor(p.author)),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = userColor(p.author)?.let(::userPillText) ?: cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The poster's flair in this community (#415); it gives way to the name.
+                p.authorFlair?.takeIf { s.userFlairsPosts }?.let {
+                    Spacer(Modifier.width(6.dp))
+                    xyz.draumaz.kestrel.feature.post.FlairChip(it, Modifier.weight(1f, fill = false))
+                }
+            }
             Text(
                 subredditName(p.subredditPrefixed.ifEmpty { p.subreddit }, s.subredditPrefix),
                 Modifier.clickable(onClick = a::openSubreddit),

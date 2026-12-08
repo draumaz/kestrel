@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.data
 
+import xyz.draumaz.kestrel.model.flairOf
 import xyz.draumaz.kestrel.model.UserFlairSelector
 import xyz.draumaz.kestrel.model.UserFlairChoice
 import android.net.Uri
@@ -1081,16 +1082,24 @@ class RedditRepository(val client: RedditClient) {
                     id = c["id"].str() ?: return@mapNotNull null,
                     text = c["text"].str()?.trim().orEmpty(),
                     editable = c["text_editable"].isTrue(),
+                    look = Flair.fromJson(c),
                 )
             }
         } catch (_: Exception) {
             emptyList() // 403: no user flair here for you
         }
-        return UserFlairSelector(
-            currentText = about["user_flair_text"].str()?.replace(Regex(":[\\w-]+:"), "")?.trim()?.ifEmpty { null },
-            currentId = about["user_flair_template_id"].str()?.ifEmpty { null },
-            choices = choices,
+        val currentText = about["user_flair_text"].str()?.replace(Regex(":[\\w-]+:"), "")?.trim()?.ifEmpty { null }
+        val currentId = about["user_flair_template_id"].str()?.ifEmpty { null }
+        // Your flair as it looks: About has its richtext and colours too (#405).
+        val label = flairOf(about["user_flair_richtext"].arr(), about["user_flair_text"].str())
+        val current = if (currentText == null && label == null) null else Flair(
+            id = currentId ?: "",
+            text = currentText ?: label?.text.orEmpty(),
+            backgroundColor = about["user_flair_background_color"].str()?.removePrefix("#")?.takeIf { it.length == 6 }?.toIntOrNull(16),
+            lightText = about["user_flair_text_color"].str() == "light",
+            label = label,
         )
+        return UserFlairSelector(currentText = currentText, currentId = currentId, choices = choices, current = current)
     }
 
     /** Sets your user flair in [subreddit] ([choice] null: no flair). [text]: your words, for an editable choice. */

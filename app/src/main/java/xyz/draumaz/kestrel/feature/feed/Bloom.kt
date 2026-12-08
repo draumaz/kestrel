@@ -1,8 +1,17 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import xyz.draumaz.kestrel.ui.pressMorphCorner
+import xyz.draumaz.kestrel.ui.PRESSED_CORNER
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.material3.ripple
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import xyz.draumaz.kestrel.feature.post.voteGlow
 import xyz.draumaz.kestrel.ui.SearchIcon
 import xyz.draumaz.kestrel.ui.paneSize
-import xyz.draumaz.kestrel.feature.post.voteGlow
 import androidx.compose.material3.IconButtonDefaults
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -114,11 +123,25 @@ fun BloomCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    var m = modifier.clip(shape).background(color).voteGlow(glow, rtl)
-    if (onClick != null || onLongClick != null) {
-        m = m.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+    val clickable = onClick != null || onLongClick != null
+    // Pressed or long-pressed, a card's corners square off partway (M3 Expressive, #392).
+    val press = remember { MutableInteractionSource() }
+    val k = if (clickable) pressMorphCorner(press, rest = 1.dp, pressed = PRESSED_CORNER.dp).value else 1f
+    val drawn = if (k == 1f) shape else remember(shape, k) { ScaledCornerShape(shape, k) }
+    var m = modifier.clip(drawn).background(color).voteGlow(glow, rtl)
+    if (clickable) {
+        m = m.combinedClickable(interactionSource = press, indication = ripple(), onClick = { onClick?.invoke() }, onLongClick = onLongClick)
     }
     Column(m, content = content)
+}
+
+/** [base] with each corner's radius times [k] (a press morph on any rounded card). */
+private class ScaledCornerShape(private val base: RoundedCornerShape, private val k: Float) : Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        fun r(c: CornerSize) = c.toPx(size, density) * k
+        return RoundedCornerShape(r(base.topStart), r(base.topEnd), r(base.bottomEnd), r(base.bottomStart))
+            .createOutline(size, layoutDirection, density)
+    }
 }
 
 /**
@@ -476,8 +499,9 @@ private fun BarSearchRow(search: BarSearch, collapsing: Boolean, full: Boolean) 
     )
     if (!search.open && p == 0f) return
     val row = if (collapsing) {
-        // As CollapsingTitleBar's row: 10dp under the status bar, 48dp tall.
-        Modifier.statusBarsPadding().padding(top = 10.dp).height(48.dp)
+        // As CollapsingTitleBar's row: 10dp under the status bar, 48dp tall, and 8dp more
+        // of the bar's colour under the field, so the list doesn't run up against it (#409).
+        Modifier.statusBarsPadding().padding(top = 10.dp).height(56.dp)
     } else {
         Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets.add(WindowInsets(top = 2.dp))).height(64.dp)
     }
@@ -497,7 +521,9 @@ private fun BarSearchRow(search: BarSearch, collapsing: Boolean, full: Boolean) 
                     val h = constraints.maxHeight.toFloat()
                     val margin = 8.dp.toPx()
                     val ph = pillHeight.toPx()
-                    val to = androidx.compose.ui.geometry.Rect(margin, (h - ph) / 2, w - margin, (h + ph) / 2)
+                    // Under a collapsing title the field keeps to the buttons' row, at the top.
+                    val top = if (collapsing) 0f else (h - ph) / 2
+                    val to = androidx.compose.ui.geometry.Rect(margin, top, w - margin, top + ph)
                     val origin = search.origin
                     val base = me
                     val from = if (origin != null && base != null) origin.translate(-base.left, -base.top)

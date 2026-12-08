@@ -212,6 +212,7 @@ fun HomeScreen() {
         startupChecksDone = true
         maybeCheckUpdates(context)
         maybeShowWhatsNew()
+        xyz.draumaz.kestrel.feature.about.maybeRepairMenuBug()
         maybeSuggestNotifications()
     }
 

@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.inbox
 
+import xyz.draumaz.kestrel.ui.sendingIconButtonColors
 import androidx.compose.material3.LocalContentColor
 import xyz.draumaz.kestrel.ui.Loading
 import androidx.activity.result.PickVisualMediaRequest
@@ -412,6 +413,7 @@ private fun Thread(threads: List<InboxItem>, conversation: Boolean) {
                     onClick = ::send,
                     enabled = hasContent && !sending && !attaching && redditLength(reply.text.trim()) <= COMMENT_LIMIT,
                     modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                    colors = sendingIconButtonColors(sending),
                 ) {
                     if (sending) Loading(Modifier.size(24.dp), color = LocalContentColor.current)
                     else Icon(Icons.AutoMirrored.Rounded.Send, "Send")

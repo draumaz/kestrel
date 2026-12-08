@@ -1,5 +1,9 @@
 package xyz.draumaz.kestrel.feature.feed
 
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import xyz.draumaz.kestrel.ui.watchPress
+import xyz.draumaz.kestrel.ui.pressMorphCorner
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -45,6 +49,8 @@ class MenuEntry(
     val danger: Boolean = false,
     val leading: (@Composable () -> Unit)? = null,
     val trailing: (@Composable () -> Unit)? = null,
+    /** Drawn in place of the title's text (a flair chip, #405); [title] is still its name. */
+    val titleContent: (@Composable () -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
 )
 
@@ -59,9 +65,11 @@ class MenuGroupScope internal constructor() {
         danger: Boolean = false,
         leading: (@Composable () -> Unit)? = null,
         trailing: (@Composable () -> Unit)? = null,
+        // Before onClick: `item("…") { … }`'s block must stay the tap, not a title (#414).
+        titleContent: (@Composable () -> Unit)? = null,
         onClick: (() -> Unit)? = null,
     ) {
-        entries += MenuEntry(title, icon, subtitle, selected, danger, leading, trailing, onClick)
+        entries += MenuEntry(title, icon, subtitle, selected, danger, leading, trailing, titleContent, onClick)
     }
 }
 
@@ -92,8 +100,13 @@ private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
     val cs = MaterialTheme.colorScheme
     val on = e.selected == true
     // The pick morphs into a pill: its corners round out and its colour fills in.
-    val top by animateDpAsState(if (on) 28.dp else if (first) 20.dp else 4.dp, label = "menuTop")
-    val bottom by animateDpAsState(if (on) 28.dp else if (last) 20.dp else 4.dp, label = "menuBottom")
+    val topTo by animateDpAsState(if (on) 28.dp else if (first) 20.dp else 4.dp, label = "menuTop")
+    val bottomTo by animateDpAsState(if (on) 28.dp else if (last) 20.dp else 4.dp, label = "menuBottom")
+    // Pressed, the inner corners round out like the menu's outer ones (#392).
+    val press = remember { MutableInteractionSource() }
+    val pressed = pressMorphCorner(press, rest = 4.dp, pressed = 20.dp)
+    val top = maxOf(topTo, pressed)
+    val bottom = maxOf(bottomTo, pressed)
     val bg by animateColorAsState(if (on) cs.secondaryContainer else cs.surfaceContainerHigh, label = "menuBg")
     val fg = when {
         on -> cs.onSecondaryContainer
@@ -106,6 +119,7 @@ private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .watchPress(press)
             .clip(RoundedCornerShape(top, top, bottom, bottom))
             .background(bg)
             .then(
@@ -121,7 +135,7 @@ private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
     ) {
         if (e.leading != null) e.leading.invoke() else if (e.icon != null) Icon(e.icon, null, tint = tint)
         Column(Modifier.weight(1f)) {
-            Text(e.title, color = fg, style = MaterialTheme.typography.bodyLarge)
+            if (e.titleContent != null) e.titleContent.invoke() else Text(e.title, color = fg, style = MaterialTheme.typography.bodyLarge)
             if (e.subtitle != null) {
                 Text(e.subtitle, color = if (on) fg else cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }

@@ -1,5 +1,8 @@
 package xyz.draumaz.kestrel.feature.settings
 
+import xyz.draumaz.kestrel.settings.showsCommentPictures
+import xyz.draumaz.kestrel.state.LocalHideAuthorDots
+import xyz.draumaz.kestrel.state.LocalAuthorIcons
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -94,7 +97,15 @@ fun AppearancePreview(kind: PreviewKind, modifier: Modifier = Modifier) {
             }
             // The thread's own rows, in its style (Calm or cards), at the comments' size.
             PreviewKind.COMMENTS -> ClipHeight(max, onClipped = { clipped = it }) {
-                Box(Modifier.padding(bottom = 6.dp)) { SampleCommentThread(SAMPLE_COMMENTS, post.author, display) }
+                // Profile pictures in comments (#395), as the post page passes them: None hides the
+                // circle, and Pictures shows one (the sample's photo; its commenters have none).
+                val pictures = if (display.showsCommentPictures) SAMPLE_COMMENTS.associate { it.author.lowercase() to post.url } else emptyMap()
+                CompositionLocalProvider(
+                    LocalAuthorIcons provides pictures,
+                    LocalHideAuthorDots provides display.commentAvatarsHidden,
+                ) {
+                    Box(Modifier.padding(bottom = 6.dp)) { SampleCommentThread(SAMPLE_COMMENTS, post.author, display) }
+                }
             }
             // The floating row over the top of a feed, as it's drawn there.
             PreviewKind.CHIPS -> Box(Modifier.fillMaxWidth().height(CHIPS_STAGE).clipToBounds()) {
@@ -175,6 +186,8 @@ private val SAMPLE_COMMENTS = listOf(
         author = "early_riser",
         body = "That light on the water is unreal. What time did you get there?",
         score = 212,
+        // Upvoted, so Vote indicator shows on it (#400).
+        likes = true,
         createdUtc = System.currentTimeMillis() - 90 * 60_000L,
         depth = 0,
     ),

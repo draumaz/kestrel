@@ -1,5 +1,8 @@
 package xyz.draumaz.kestrel.feature.post
 
+import xyz.draumaz.kestrel.ui.rememberPressShape
+import xyz.draumaz.kestrel.ui.sendingButtonColors
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import xyz.draumaz.kestrel.feature.feed.MenuGroup
 import xyz.draumaz.kestrel.feature.feed.MenuGroupScope
 import xyz.draumaz.kestrel.feature.feed.MenuLabel
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Flag
@@ -122,6 +126,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import xyz.draumaz.kestrel.settings.PostDisplay
 import xyz.draumaz.kestrel.nav.Route
 import xyz.draumaz.kestrel.ui.Overlays
+import xyz.draumaz.kestrel.ui.userName
 import xyz.draumaz.kestrel.ui.friendlyError
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.buildJsonObject
@@ -409,7 +414,8 @@ private fun <T> ComposeSheet(
                     onLoading = { attaching = it },
                     onError = { error = it },
                     leading = {
-                        TextButton(onClick = { insertGif() }) {
+                        val press = rememberPressShape(20.dp)
+                        TextButton(onClick = { insertGif() }, interactionSource = press.source, shape = press.shape) {
                             Icon(Icons.Outlined.GifBox, null, Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
                             Text("GIF")
@@ -417,7 +423,8 @@ private fun <T> ComposeSheet(
                     },
                 )
             } else {
-                TextButton(onClick = { insertGif() }) {
+                val press = rememberPressShape(20.dp)
+                TextButton(onClick = { insertGif() }, interactionSource = press.source, shape = press.shape) {
                     Icon(Icons.Outlined.GifBox, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("GIF")
@@ -428,10 +435,14 @@ private fun <T> ComposeSheet(
                 Text(it, color = cs.error)
             }
             Spacer(Modifier.height(12.dp))
+            val sendPress = rememberPressShape(20.dp)
             Button(
                 onClick = ::submit,
                 enabled = !busy && !attaching && redditLength(value.text.trim()) <= limit,
                 modifier = Modifier.fillMaxWidth(),
+                colors = sendingButtonColors(busy),
+                interactionSource = sendPress.source,
+                shape = sendPress.shape,
             ) {
                 if (busy) {
                     Loading(Modifier.size(24.dp), color = LocalContentColor.current)
@@ -454,13 +465,13 @@ private fun <T> ComposeSheet(
  * block, crosspost, open in browser, mod actions, Tune For You.
  */
 /** [onComment]: the thread's, which puts "New comment" first (#225). */
-fun showPostActionsSheet(post: Post, onComment: (() -> Unit)? = null) {
-    Overlays.launch { done -> PostActionsSheet(post, onComment, done) }
+fun showPostActionsSheet(post: Post, onComment: (() -> Unit)? = null, onSort: (suspend () -> Unit)? = null) {
+    Overlays.launch { done -> PostActionsSheet(post, onComment, onSort, done) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, done: () -> Unit) {
+private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, onSort: (suspend () -> Unit)?, done: () -> Unit) {
     // Subscribed: Reddit's list can arrive while the sheet is open.
     val showFewerIds by app.forYou.redditHome.showFewerIds.collectAsStateWithLifecycle()
     val sheet = rememberModalBottomSheetState()
@@ -491,7 +502,12 @@ private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, done: () -> U
     ModalBottomSheet(onDismissRequest = done, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             // In a thread: with the floating button off (Settings › Thread buttons), here.
-            if (onComment != null) MenuGroup { act(Icons.Rounded.AddComment, "New comment") { onComment() } }
+            // In a thread: New comment (with the floating button off, Settings › Thread buttons),
+            // and Sort comments, also by the comment count (#402), for when that's scrolled away.
+            if (onComment != null || onSort != null) MenuGroup {
+                if (onComment != null) act(Icons.Rounded.AddComment, "New comment") { onComment() }
+                if (onSort != null) act(Icons.AutoMirrored.Rounded.Sort, "Sort comments") { onSort() }
+            }
             MenuGroup {
                 act(Icons.Outlined.Share, "Share link") {
                     // Sharing is a strong interest signal.
@@ -577,7 +593,8 @@ private fun PostActionsSheet(post: Post, onComment: (() -> Unit)?, done: () -> U
             }
             MenuGroup {
                 act(Icons.Outlined.Flag, "Report") { showReportDialog(post.fullname, post.subreddit) }
-                act(Icons.Rounded.Block, "Block u/${post.author}") { confirmBlockUser(post.author) }
+                if (post.author != "[deleted]") act(Icons.Outlined.Palette, "Colour ${userName(post.author)}") { xyz.draumaz.kestrel.ui.pickUserColor(post.author) } // #407
+                act(Icons.Rounded.Block, "Block ${userName(post.author)}") { confirmBlockUser(post.author) }
             }
             if (post.canModPost) {
                 MenuLabel("Moderate")
