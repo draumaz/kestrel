@@ -204,9 +204,9 @@ class SplitRatioState(
         animate(
             initialValue = ratio,
             targetValue = target,
-            initialVelocity = ratioVelocity.coerceIn(-4.5f, 4.5f),
+            initialVelocity = (ratioVelocity * 0.7f).coerceIn(-3.0f, 3.0f),
             animationSpec = spring(
-                dampingRatio = 0.66f,
+                dampingRatio = 0.68f,
                 stiffness = 360f,
                 visibilityThreshold = 0.0005f,
             ),
@@ -224,19 +224,23 @@ class SplitRatioState(
         const val DefaultSplitRatio = 0.42f
         const val FirstPostRatio = 0.25f
         const val EmptyThreadRatio = 0.5f
-        private const val FlingVelocityThreshold = 0.6f
+        private const val FlingVelocityThreshold = 0.7f
+        private const val StrongFlingVelocity = 3.2f
 
         fun snapToCenter(value: Float): Float =
             if (value in 0.47f..0.53f) 0.5f else value
 
         fun flingTarget(current: Float, velocity: Float): Float {
             if (abs(velocity) < FlingVelocityThreshold) return snapToCenter(current)
-            val projected = (current + velocity * 0.16f).coerceIn(SplitRatioMin, SplitRatioMax)
             val detents = floatArrayOf(SplitRatioMin, 0.5f, SplitRatioMax)
+            // Only a very fast flick jumps across two detents; a normal/small flick steps one (25%).
+            if (abs(velocity) >= StrongFlingVelocity) {
+                return if (velocity > 0f) SplitRatioMax else SplitRatioMin
+            }
             return if (velocity > 0f) {
-                detents.firstOrNull { it >= projected - 0.06f && it > current - 0.02f } ?: SplitRatioMax
+                detents.firstOrNull { it > current + 0.03f } ?: SplitRatioMax
             } else {
-                detents.lastOrNull { it <= projected + 0.06f && it < current + 0.02f } ?: SplitRatioMin
+                detents.lastOrNull { it < current - 0.03f } ?: SplitRatioMin
             }
         }
     }
