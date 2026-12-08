@@ -48,10 +48,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Brush
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import xyz.draumaz.kestrel.ui.LocalNavDock
+import xyz.draumaz.kestrel.ui.LocalPaneSplit
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.settings.ThreadFab
@@ -475,39 +473,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     var fingerScroll by remember { mutableStateOf(false) }
     LaunchedEffect(dragged) { if (dragged) fingerScroll = true }
     LaunchedEffect(listState.isScrollInProgress) { if (!listState.isScrollInProgress) fingerScroll = false }
-    // Auto-hide thread buttons and the anchored nav bar while scrolling down a post;
-    // reappear after 2 seconds of no swiping once scrolling stops.
-    var scrollDownHidden by remember { mutableStateOf(false) }
-    var lastSwipeTick by remember { mutableIntStateOf(0) }
-    val hideOnScrollDown = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    if (available.y < -1f) {
-                        scrollDownHidden = true
-                        lastSwipeTick++
-                    } else if (scrollDownHidden && available.y > 1f) {
-                        lastSwipeTick++
-                    }
-                }
-                return Offset.Zero
-            }
-        }
-    }
-    LaunchedEffect(scrollDownHidden, listState.isScrollInProgress, lastSwipeTick) {
-        if (scrollDownHidden && !listState.isScrollInProgress) {
-            delay(2000L)
-            scrollDownHidden = false
-        }
-    }
-    val navDock = LocalNavDock.current
-    LaunchedEffect(navDock, scrollDownHidden) {
-        navDock?.hiddenByPostScroll = scrollDownHidden
-    }
-    DisposableEffect(navDock) {
-        onDispose { navDock?.hiddenByPostScroll = false }
-    }
-    val hideButtons = scrollDownHidden || (settings.threadButtonsHideOnScroll && fingerScroll)
+    val hideButtons = settings.threadButtonsHideOnScroll && fingerScroll
     // The community above the post's title moves up into the bar as the page scrolls (#348):
     // the bar has no name of its own at rest, so it isn't shown twice side by side.
     val liftDistance = with(LocalDensity.current) { (if (settings.postDisplay.isCalm) 50.dp else 34.dp).toPx() }
@@ -555,10 +521,12 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 val hasMine = remember(flat, username, settings.threadJumpMine) {
                     settings.threadJumpMine && username.isNotEmpty() && flat.any { !it.isMore && it.author == username }
                 }
-                // Above the floating nav when it's docked on this screen (laptop posture); else as is.
+                // Above the floating nav when docked in laptop posture; in side-by-side two-pane,
+                // add 8dp bottom padding so the 56dp FAB centers at 52dp, matching the 64dp nav pill (+20dp).
+                val alignWithPill = LocalPaneSplit.current?.let { !it.stacked } == true
                 AnimatedVisibility(
                     visible = !hideButtons,
-                    modifier = Modifier.aboveFloatingNav(),
+                    modifier = Modifier.aboveFloatingNav().padding(bottom = if (alignWithPill) 8.dp else 0.dp),
                     enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeIn(tween(180)),
                     exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeOut(tween(160)),
                 ) { ThreadToolbar(
@@ -596,7 +564,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
         },
         containerColor = pageFill(),
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).nestedScroll(fab).nestedScroll(hideOnScrollDown)) {
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).nestedScroll(fab)) {
             when {
                 thread != null -> Column(Modifier.fillMaxSize()) {
                     RefreshBox(isRefreshing = ui.refreshing, onRefresh = vm::refresh, modifier = Modifier.weight(1f)) {
@@ -1245,25 +1213,12 @@ private fun ThreadToolbar(
         }
     }
 
-    val align = when (position) {
-        ThreadFabPosition.LEFT -> Alignment.Start
-        ThreadFabPosition.MIDDLE -> Alignment.CenterHorizontally
-        ThreadFabPosition.RIGHT -> Alignment.End
-    }
-    Column(horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (newCount > 0 || hasOp || hasMine || onSummarize != null || onAsk != null || hasComments) Surface(color = cs.surfaceContainerHigh, shape = CircleShape, shadowElevation = 3.dp) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+    if (hasOp || hasMine || onSummarize != null || onAsk != null || hasComments) Surface(color = cs.surfaceContainerHigh, shape = CircleShape, shadowElevation = 3.dp) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (newCount > 0) {
-                // The new-comments stepper, on its own tonal segment.
-                Row(
-                    Modifier.height(48.dp).clip(CircleShape).background(on.copy(alpha = 0.08f)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    btn(Icons.Rounded.KeyboardArrowUp, "Previous new comment", onClick = onPrevNew)
-                    Text("$newCount new", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = on)
-                    btn(Icons.Rounded.KeyboardArrowDown, "Next new comment", onClick = onNextNew)
-                }
-            }
             if (hasOp) btn(Icons.Rounded.RecordVoiceOver, "OP's comments (long-press for previous)", onLongClick = onPrevOp, onClick = onOp)
             if (hasMine) btn(Icons.Rounded.Person, "Your comments (long-press for previous)", onLongClick = onPrevMine, onClick = onMine)
             onSummarize?.let { btn(Icons.Rounded.AutoAwesome, "Summarize thread", onClick = it) }
@@ -1288,8 +1243,8 @@ private fun ThreadToolbar(
         }
     }
     when (button) {
-        ThreadFab.NEW_COMMENT -> CollapsingFab(Icons.Rounded.AddComment, button.label, expanded, onClick = onComment)
-        ThreadFab.SCROLL_TOP -> CollapsingFab(Icons.Rounded.VerticalAlignTop, button.label, expanded, onClick = onTop)
+        ThreadFab.NEW_COMMENT -> CollapsingFab(Icons.Rounded.AddComment, button.label, expanded = false, onClick = onComment)
+        ThreadFab.SCROLL_TOP -> CollapsingFab(Icons.Rounded.VerticalAlignTop, button.label, expanded = false, onClick = onTop)
         ThreadFab.OFF -> {}
     }
     }

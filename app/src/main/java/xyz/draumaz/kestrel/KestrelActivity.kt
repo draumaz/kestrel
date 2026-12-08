@@ -112,10 +112,8 @@ import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.PathEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
@@ -468,11 +466,6 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     var lastPill by remember { mutableStateOf<NavPillState?>(null) }
     if (pillState != null) lastPill = pillState
     val showPill = onNavPage && pillState != null
-    val postScrollHide by animateFloatAsState(
-        targetValue = if (navDock.hiddenByPostScroll) 1.4f else 0f,
-        animationSpec = tween(240, easing = FastOutSlowInEasing),
-        label = "postScrollNavHide",
-    )
 
     // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
     DisposableEffect(controller) {
@@ -517,11 +510,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                         val pill = pillState ?: lastPill
                         if (pill != null) {
                             Box(Modifier.fillMaxSize()) {
-                                BottomFade(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .graphicsLayer { alpha = 1f - postScrollHide.coerceIn(0f, 1f) },
-                                )
+                                BottomFade(Modifier.align(Alignment.BottomCenter))
                                 FloatingNav(
                                     selected = pill.selected,
                                     unread = pill.unread,
@@ -531,7 +520,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     outline = pill.outline,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        .graphicsLayer { translationY = size.height * maxOf(pill.hideOffset(), postScrollHide) },
+                                        .graphicsLayer { translationY = size.height * pill.hideOffset() },
                                     onSelected = pill.onSelected,
                                 )
                             }
@@ -540,9 +529,9 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 }
             }
             if (split != null) {
-                // The thread's floating buttons rise above the docked/centered nav (aboveFloatingNav).
+                // The thread's floating buttons rise above the docked nav in laptop posture (aboveFloatingNav).
                 val dockedPill = if (docked != null && showPill) pillState else null
-                CompositionLocalProvider(LocalNavHidden provides if ((docked != null || split.resizable) && showPill) NavShown else null) {
+                CompositionLocalProvider(LocalNavHidden provides if (docked != null && showPill) NavShown else null) {
                     PaneBack(enabled = threadTakesBack) {
                         ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
                     }
@@ -551,12 +540,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                     // Over the thread pane; it works the main pane, so a touch makes that the one in use.
                     // Only the pill takes touches: the rest of the screen is the thread's.
                     Box(docked.endPane) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .notePane(navigator, end = false)
-                                .graphicsLayer { translationY = size.height * postScrollHide },
-                        ) {
+                        Box(Modifier.align(Alignment.BottomCenter).notePane(navigator, end = false)) {
                             FloatingNav(
                                 selected = dockedPill.selected,
                                 unread = dockedPill.unread,
@@ -588,11 +572,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                     val pill = pillState ?: lastPill
                     if (pill != null) {
                         Box(Modifier.fillMaxSize()) {
-                            BottomFade(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .graphicsLayer { alpha = 1f - postScrollHide.coerceIn(0f, 1f) },
-                            )
+                            BottomFade(Modifier.align(Alignment.BottomCenter))
                             FloatingNav(
                                 selected = pill.selected,
                                 unread = pill.unread,
@@ -605,8 +585,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     .then(if (fixedInTwoPane) Modifier.padding(start = 16.dp) else Modifier)
                                     .notePane(navigator, end = false)
                                     .graphicsLayer {
-                                        val hide = if (fixedInTwoPane) postScrollHide else maxOf(pill.hideOffset(), postScrollHide)
-                                        translationY = size.height * hide
+                                        translationY = if (fixedInTwoPane) 0f else size.height * pill.hideOffset()
                                     },
                                 onSelected = pill.onSelected,
                             )
