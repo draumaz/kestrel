@@ -107,9 +107,16 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.PathEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
@@ -572,17 +579,18 @@ private fun ThreadPane(
             threads.addAll(open)
         }
     }
+    val navOffsetPx = with(LocalDensity.current) { NAV_OFFSET.roundToPx() }
     CompositionLocalProvider(LocalNavigator provides navigator, LocalInEndPane provides true) {
         Box(split.endPane.then(modifier).paneInsets(split, end = true).notePane(main, end = true)) {
             NavHost(
                 navController = controller,
                 startDestination = Route.NoThread,
-                enterTransition = { slideInHorizontally(tween(300, easing = Emphasized)) { it / 3 } + fadeIn(tween(200)) },
-                exitTransition = { fadeOut(tween(150)) },
-                popEnterTransition = { fadeIn(tween(200)) },
-                popExitTransition = { slideOutHorizontally(tween(300, easing = Emphasized)) { it / 3 } + fadeOut(tween(200)) },
-                predictivePopEnterTransition = { fadeIn(tween(PREDICTIVE_MS, easing = LinearEasing)) },
-                predictivePopExitTransition = { slideOutHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { it / 3 } + fadeOut(tween(PREDICTIVE_MS, easing = LinearEasing)) },
+                enterTransition = { navEnter(navOffsetPx) },
+                exitTransition = { navExit(navOffsetPx) },
+                popEnterTransition = { navPopEnter(navOffsetPx) },
+                popExitTransition = { navPopExit(navOffsetPx) },
+                predictivePopEnterTransition = { predictivePopEnter() },
+                predictivePopExitTransition = { predictivePopExit() },
             ) {
                 screen<Route.NoThread> { NoThreadPage() }
                 screen<Route.Post> {
@@ -619,42 +627,43 @@ private fun NoThreadPage() {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppNavHost(controller: NavHostController, start: Route) {
+    val navOffsetPx = with(LocalDensity.current) { NAV_OFFSET.roundToPx() }
     // Around the NavHost for the search field's morph (#271, nav/SearchMorph.kt).
     SharedTransitionLayout { CompositionLocalProvider(LocalSharedTransition provides this) {
     NavHost(
         navController = controller,
         startDestination = start,
-        // A fast full-width slide: the new page slides in from the
-        // right over a slight parallax of the old one. The back gesture
-        // scrubs the reverse (linear, so the page stays under the finger).
+        // Android's native M3 Emphasized activity motion (96dp glide + crisp fade, 450ms),
+        // matching Harmonic-HN's ActivityNavigationTransition. Predictive back uses AOSP's
+        // BackGestureInterpolator with gentle scale-down and rounded corners.
         // Search instead fades in over the page, from the top, like Gmail's (#77).
         // The side bar's pages switch in place, as its tabs do (#118).
         enterTransition = {
             if (targetState.isSideBarPage()) EnterTransition.None
-            else if (targetState.destination.hasRoute<Route.Search>()) searchIn(Emphasized)
-            else slideInHorizontally(tween(300, easing = Emphasized)) { it }
+            else if (targetState.destination.hasRoute<Route.Search>()) searchIn(ActivityEmphasized)
+            else navEnter(navOffsetPx)
         },
         exitTransition = {
             if (targetState.isSideBarPage()) ExitTransition.None
             else if (targetState.destination.hasRoute<Route.Search>()) ExitTransition.KeepUntilTransitionsFinished
-            else slideOutHorizontally(tween(300, easing = Emphasized)) { -it / 4 }
+            else navExit(navOffsetPx)
         },
         popEnterTransition = {
             if (initialState.isSideBarPage() || initialState.destination.hasRoute<Route.Search>()) EnterTransition.None
-            else slideInHorizontally(tween(300, easing = Emphasized)) { -it / 4 }
+            else navPopEnter(navOffsetPx)
         },
         popExitTransition = {
             if (initialState.isSideBarPage()) ExitTransition.None
-            else if (initialState.destination.hasRoute<Route.Search>()) searchOut(Emphasized)
-            else slideOutHorizontally(tween(300, easing = Emphasized)) { it }
+            else if (initialState.destination.hasRoute<Route.Search>()) searchOut(ActivityEmphasized)
+            else navPopExit(navOffsetPx)
         },
         predictivePopEnterTransition = {
             if (initialState.destination.hasRoute<Route.Search>()) EnterTransition.None
-            else slideInHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { -it / 4 }
+            else predictivePopEnter()
         },
         predictivePopExitTransition = {
-            if (initialState.destination.hasRoute<Route.Search>()) searchOut(LinearEasing)
-            else slideOutHorizontally(tween(PREDICTIVE_MS, easing = LinearEasing)) { it }
+            if (initialState.destination.hasRoute<Route.Search>()) searchOut(BackGestureEasing)
+            else predictivePopExit()
         },
     ) {
         screen<Route.Login> { LoginScreen() }
@@ -705,17 +714,50 @@ private fun AppNavHost(controller: NavHostController, start: Route) {
     } }
 }
 
-private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+/** M3 two-segment Emphasized easing (Android's native activity open/close curve). */
+private val ActivityEmphasized: Easing = PathEasing(
+    Path().apply {
+        moveTo(0f, 0f)
+        cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+        cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+    },
+)
 
-/**
- * Length of the back gesture's (linear, finger-tracking) transitions. The scrub
- * seeks by fraction, so this doesn't change it; it only sets how fast the page
- * finishes once you let go: Navigation runs the rest itself, as a FastOutSlowIn
- * tween of (1 - fraction) x this. At 300 that ending crawled next to the 300ms
- * Emphasized slide a tap opens with; 170 matches its pace (both reach halfway
- * at about 60ms), so going back has the same kick as going in.
- */
-private const val PREDICTIVE_MS = 170
+/** AOSP BackGestureInterpolator curve for smooth finger-following predictive back. */
+private val BackGestureEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
+
+private val NAV_OFFSET = 96.dp
+private const val NAV_DURATION_MS = 450
+private const val NAV_FADE_MS = 83
+private const val NAV_OPEN_FADE_DELAY_MS = 50
+private const val NAV_CLOSE_FADE_DELAY_MS = 35
+private const val PREDICTIVE_MS = 300
+private const val PREDICTIVE_FADE_MS = 120
+private const val PREDICTIVE_FADE_DELAY_MS = 180
+private val TRANSITION_CORNER_SHAPE = RoundedCornerShape(16.dp)
+
+private fun navEnter(offsetPx: Int): EnterTransition =
+    slideInHorizontally(tween(NAV_DURATION_MS, easing = ActivityEmphasized)) { offsetPx } +
+        fadeIn(tween(NAV_FADE_MS, delayMillis = NAV_OPEN_FADE_DELAY_MS, easing = LinearEasing))
+
+private fun navExit(offsetPx: Int): ExitTransition =
+    slideOutHorizontally(tween(NAV_DURATION_MS, easing = ActivityEmphasized)) { -offsetPx }
+
+private fun navPopEnter(offsetPx: Int): EnterTransition =
+    slideInHorizontally(tween(NAV_DURATION_MS, easing = ActivityEmphasized)) { -offsetPx }
+
+private fun navPopExit(offsetPx: Int): ExitTransition =
+    slideOutHorizontally(tween(NAV_DURATION_MS, easing = ActivityEmphasized)) { offsetPx } +
+        fadeOut(tween(NAV_FADE_MS, delayMillis = NAV_CLOSE_FADE_DELAY_MS, easing = LinearEasing))
+
+private fun predictivePopEnter(): EnterTransition =
+    slideInHorizontally(tween(PREDICTIVE_MS, easing = BackGestureEasing)) { -it / 5 } +
+        fadeIn(tween(PREDICTIVE_MS, easing = BackGestureEasing), initialAlpha = 0.75f)
+
+private fun predictivePopExit(): ExitTransition =
+    scaleOut(tween(PREDICTIVE_MS, easing = BackGestureEasing), targetScale = 0.85f) +
+        slideOutHorizontally(tween(PREDICTIVE_MS, easing = BackGestureEasing)) { it / 5 } +
+        fadeOut(tween(PREDICTIVE_FADE_MS, delayMillis = PREDICTIVE_FADE_DELAY_MS, easing = LinearEasing))
 
 /** Opened from the side bar (AppNavigator.openFromSideBar). */
 private fun NavBackStackEntry.isSideBarPage() = savedStateHandle.get<Boolean>(SIDE_BAR_PAGE) == true
@@ -737,7 +779,13 @@ private inline fun <reified T : Route> NavGraphBuilder.screen(
         // Surface beneath is the same colour, and painting it twice is a screen of overdraw a frame.
         val surface = MaterialTheme.colorScheme.surface
         val transition = transition
-        Box(Modifier.fillMaxSize().drawBehind { if (transition.isRunning || transition.currentState != transition.targetState) drawRect(surface) }) {
+        val transitioning = transition.isRunning || transition.currentState != transition.targetState
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(if (transitioning) TRANSITION_CORNER_SHAPE else RectangleShape)
+                .drawBehind { if (transitioning) drawRect(surface) },
+        ) {
             // Opened from the side bar (#111): one of its destinations, with the side bar over it.
             val sideBarRoute = remember(entry) { if (entry.savedStateHandle.get<Boolean>(SIDE_BAR_PAGE) == true) entry.toRoute<T>() else null }
             if (sideBarRoute != null) SideBarPage(sideBarRoute) { content(entry) } else content(entry)
