@@ -412,15 +412,15 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         }
     }
 
-    // Two panes on tablets and across a foldable's fold or the Surface Duo's hinge: the app in
-    // the start pane, threads in the end pane beside it. Signed out, one pane.
-    val splitRatio = rememberSplitRatioState()
-    val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
-    val unfold = rememberUnfold(split)
     // The threads open in the end pane, so they can move to the main pane if it goes away.
     val detailThreads = remember { mutableStateListOf<Route.Post>() }
-    // Auto-glide the resizable split to 25/75 when opening the first post, and back to 50/50 when none are open.
     val hasThread = detailThreads.isNotEmpty()
+    // Two panes on tablets and across a foldable's fold or the Surface Duo's hinge: the app in
+    // the start pane, threads in the end pane beside it. Signed out, one pane.
+    val splitRatio = rememberSplitRatioState(hasThread = hasThread)
+    val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
+    val unfold = rememberUnfold(split)
+    // Auto-glide the resizable split to 40/60 when opening a post, and back to 60/40 when none are open.
     var hadThread by remember { mutableStateOf(hasThread) }
     LaunchedEffect(hasThread, split?.resizable) {
         if (split?.resizable == true && !splitRatio.dragging) {
@@ -601,7 +601,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                 showLabels = pill.showLabels,
                                 outline = pill.outline,
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .align(if (fixedInTwoPane) Alignment.BottomStart else Alignment.BottomCenter)
+                                    .then(if (fixedInTwoPane) Modifier.padding(start = 16.dp) else Modifier)
                                     .notePane(navigator, end = false)
                                     .graphicsLayer {
                                         val hide = if (fixedInTwoPane) postScrollHide else maxOf(pill.hideOffset(), postScrollHide)

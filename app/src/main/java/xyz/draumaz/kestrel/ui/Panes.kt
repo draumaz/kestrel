@@ -131,14 +131,13 @@ private val MinSplitHeight = 400.dp
 /** Spacer between two seamless side-by-side panes, holding the draggable resize handle. */
 private val SplitHandleGap = 16.dp
 
-/** Persisted two-pane split proportion (per window orientation), with a 50% center-snap magnet. */
+/** Two-pane split proportion snapped strictly to 40/60, 50/50, and 60/40 detents. */
 class SplitRatioState(
     initialRatio: Float,
-    private val persist: (Float) -> Unit,
 ) {
-    var rawRatio by mutableFloatStateOf(initialRatio)
+    var rawRatio by mutableFloatStateOf(nearestDetent(initialRatio))
         private set
-    var ratio by mutableFloatStateOf(snapToCenter(initialRatio))
+    var ratio by mutableFloatStateOf(nearestDetent(initialRatio))
         private set
     var dragging by mutableStateOf(false)
 
@@ -147,34 +146,31 @@ class SplitRatioState(
         dragging = true
     }
 
-    /** Updates the ratio by [deltaFraction]; returns true when crossing onto the 50% center magnet. */
+    /** Updates the live drag position; returns true when crossing a sticky detent (30/50/70). */
     fun dragBy(deltaFraction: Float): Boolean {
-        val nextRaw = (rawRatio + deltaFraction).coerceIn(SplitRatioMin, SplitRatioMax)
-        rawRatio = nextRaw
-        val nextSnapped = snapToCenter(nextRaw)
-        val justSnapped = nextSnapped == 0.5f && ratio != 0.5f
-        ratio = nextSnapped
-        return justSnapped
+        val prev = rawRatio
+        val next = (prev + deltaFraction).coerceIn(SplitRatioMin, SplitRatioMax)
+        rawRatio = next
+        ratio = next
+        return Detents.any { d -> (prev < d && next >= d) || (prev > d && next <= d) }
     }
 
     fun endDrag() {
-        val settled = snapToCenter(rawRatio)
+        val settled = nearestDetent(rawRatio)
         rawRatio = settled
         ratio = settled
         dragging = false
-        persist(settled)
     }
 
     fun setAndPersist(value: Float) {
-        val settled = snapToCenter(value.coerceIn(SplitRatioMin, SplitRatioMax))
+        val settled = nearestDetent(value.coerceIn(SplitRatioMin, SplitRatioMax))
         rawRatio = settled
         ratio = settled
-        persist(settled)
     }
 
     /** Smoothly glides the split handle to [target] (cancels if the user starts dragging). */
     suspend fun animateTo(target: Float) {
-        val clamped = target.coerceIn(SplitRatioMin, SplitRatioMax)
+        val clamped = nearestDetent(target)
         rawRatio = clamped
         animate(
             initialValue = ratio,
@@ -190,17 +186,14 @@ class SplitRatioState(
     }
 
     /**
-     * Kinetic release: carries the finger's [ratioVelocity] into a bouncy spring (akin to Android's
-     * system split-screen divider). Fast flicks snap to the next detent (25% / 50% / 75%) in the
-     * flick direction; gentle releases settle where dropped (with the 50% center magnet).
+     * Kinetic release: always snaps to one of the sticky detents (30/70, 50/50, 70/30) with a
+     * bouncy spring carrying the finger's release velocity.
      */
     suspend fun flingAndSettle(ratioVelocity: Float, onSnap: () -> Unit) {
         val target = flingTarget(rawRatio, ratioVelocity)
         rawRatio = target
         dragging = false
-        persist(target)
-        val isDetent = target == SplitRatioMin || target == 0.5f || target == SplitRatioMax
-        if (isDetent && abs(ratio - target) > 0.01f) onSnap()
+        if (abs(ratio - target) > 0.01f) onSnap()
         animate(
             initialValue = ratio,
             targetValue = target,
@@ -216,46 +209,44 @@ class SplitRatioState(
     }
 
     companion object {
-        const val SplitRatioMin = 0.25f
-        const val SplitRatioMax = 0.75f
-        /** Elastic overshoot bounds while the bouncy spring settles at 25% or 75%. */
-        const val ElasticMin = 0.20f
-        const val ElasticMax = 0.80f
-        const val DefaultSplitRatio = 0.42f
-        const val FirstPostRatio = 0.25f
-        const val EmptyThreadRatio = 0.5f
+        const val SplitRatioMin = 0.40f
+        const val SplitRatioCenter = 0.50f
+        const val SplitRatioMax = 0.60f
+        /** Elastic overshoot bounds while the bouncy spring settles at 40% or 60%. */
+        const val ElasticMin = 0.35f
+        const val ElasticMax = 0.65f
+        const val DefaultSplitRatio = 0.60f
+        const val FirstPostRatio = 0.40f
+        const val EmptyThreadRatio = 0.60f
         private const val FlingVelocityThreshold = 0.7f
         private const val StrongFlingVelocity = 3.2f
+        val Detents = floatArrayOf(SplitRatioMin, SplitRatioCenter, SplitRatioMax)
 
-        fun snapToCenter(value: Float): Float =
-            if (value in 0.47f..0.53f) 0.5f else value
+        fun nearestDetent(value: Float): Float =
+            Detents.minBy { abs(it - value) }
 
         fun flingTarget(current: Float, velocity: Float): Float {
-            if (abs(velocity) < FlingVelocityThreshold) return snapToCenter(current)
-            val detents = floatArrayOf(SplitRatioMin, 0.5f, SplitRatioMax)
-            // Only a very fast flick jumps across two detents; a normal/small flick steps one (25%).
+            if (abs(velocity) < FlingVelocityThreshold) return nearestDetent(current)
+            // Only a very fast flick jumps across two detents; a normal/small flick steps one.
             if (abs(velocity) >= StrongFlingVelocity) {
                 return if (velocity > 0f) SplitRatioMax else SplitRatioMin
             }
             return if (velocity > 0f) {
-                detents.firstOrNull { it > current + 0.03f } ?: SplitRatioMax
+                Detents.firstOrNull { it > current + 0.03f } ?: SplitRatioMax
             } else {
-                detents.lastOrNull { it < current - 0.03f } ?: SplitRatioMin
+                Detents.lastOrNull { it < current - 0.03f } ?: SplitRatioMin
             }
         }
     }
 }
 
-/** Remembers and persists the user's chosen split ratio for the current window orientation. */
+/** Remembers the sticky two-pane split state, defaulting to 70/30 when no post is open. */
 @Composable
-fun rememberSplitRatioState(): SplitRatioState {
+fun rememberSplitRatioState(hasThread: Boolean = false): SplitRatioState {
     val size = LocalWindowInfo.current.containerSize
-    val prefKey = if (size.width > size.height) "splitRatioLandscape" else "splitRatioPortrait"
-    return remember(prefKey) {
-        val saved = app.prefs.getDouble(prefKey)?.toFloat()?.takeIf { it.isFinite() }
-            ?.coerceIn(SplitRatioState.SplitRatioMin, SplitRatioState.SplitRatioMax)
-            ?: SplitRatioState.DefaultSplitRatio
-        SplitRatioState(saved) { app.prefs.setDouble(prefKey, it.toDouble()) }
+    val landscape = size.width > size.height
+    return remember(landscape) {
+        SplitRatioState(if (hasThread) SplitRatioState.FirstPostRatio else SplitRatioState.EmptyThreadRatio)
     }
 }
 
