@@ -568,6 +568,9 @@ class NavDock {
     /** True when the pill lives on the bottom screen (laptop posture), not in the main pane. */
     var external by mutableStateOf(false)
 
+    /** Temporarily hides the anchored nav pill while scrolling down a post in two-pane mode. */
+    var hiddenByPostScroll by mutableStateOf(false)
+
     /** The active nav pill state (topmost registered page), or null when none. */
     val state: NavPillState? get() = entries.lastOrNull()?.second
 

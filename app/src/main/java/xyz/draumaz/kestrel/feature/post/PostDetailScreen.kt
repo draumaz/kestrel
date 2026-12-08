@@ -43,11 +43,15 @@ import xyz.draumaz.kestrel.state.LocalAuthorIcons
 import xyz.draumaz.kestrel.state.LocalHideAuthorDots
 import xyz.draumaz.kestrel.settings.showsCommentPictures
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Brush
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.settings.ThreadFab
@@ -471,7 +475,39 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     var fingerScroll by remember { mutableStateOf(false) }
     LaunchedEffect(dragged) { if (dragged) fingerScroll = true }
     LaunchedEffect(listState.isScrollInProgress) { if (!listState.isScrollInProgress) fingerScroll = false }
-    val hideButtons = settings.threadButtonsHideOnScroll && fingerScroll
+    // Auto-hide thread buttons and the anchored nav bar while scrolling down a post;
+    // reappear after 2 seconds of no swiping once scrolling stops.
+    var scrollDownHidden by remember { mutableStateOf(false) }
+    var lastSwipeTick by remember { mutableIntStateOf(0) }
+    val hideOnScrollDown = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y < -1f) {
+                        scrollDownHidden = true
+                        lastSwipeTick++
+                    } else if (scrollDownHidden && available.y > 1f) {
+                        lastSwipeTick++
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(scrollDownHidden, listState.isScrollInProgress, lastSwipeTick) {
+        if (scrollDownHidden && !listState.isScrollInProgress) {
+            delay(2000L)
+            scrollDownHidden = false
+        }
+    }
+    val navDock = LocalNavDock.current
+    LaunchedEffect(navDock, scrollDownHidden) {
+        navDock?.hiddenByPostScroll = scrollDownHidden
+    }
+    DisposableEffect(navDock) {
+        onDispose { navDock?.hiddenByPostScroll = false }
+    }
+    val hideButtons = scrollDownHidden || (settings.threadButtonsHideOnScroll && fingerScroll)
     // The community above the post's title moves up into the bar as the page scrolls (#348):
     // the bar has no name of its own at rest, so it isn't shown twice side by side.
     val liftDistance = with(LocalDensity.current) { (if (settings.postDisplay.isCalm) 50.dp else 34.dp).toPx() }
@@ -520,7 +556,12 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     settings.threadJumpMine && username.isNotEmpty() && flat.any { !it.isMore && it.author == username }
                 }
                 // Above the floating nav when it's docked on this screen (laptop posture); else as is.
-                AnimatedVisibility(!hideButtons, Modifier.aboveFloatingNav(), enter = fadeIn(), exit = fadeOut()) { ThreadToolbar(
+                AnimatedVisibility(
+                    visible = !hideButtons,
+                    modifier = Modifier.aboveFloatingNav(),
+                    enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeIn(tween(180)),
+                    exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeOut(tween(160)),
+                ) { ThreadToolbar(
                     newCount = newCount,
                     hasOp = hasOp,
                     hasMine = hasMine,
@@ -555,7 +596,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
         },
         containerColor = pageFill(),
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).nestedScroll(fab)) {
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).nestedScroll(fab).nestedScroll(hideOnScrollDown)) {
             when {
                 thread != null -> Column(Modifier.fillMaxSize()) {
                     RefreshBox(isRefreshing = ui.refreshing, onRefresh = vm::refresh, modifier = Modifier.weight(1f)) {
