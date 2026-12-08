@@ -161,6 +161,10 @@ import xyz.draumaz.kestrel.ui.Overlays
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
 import xyz.draumaz.kestrel.ui.NavPillState
+import xyz.draumaz.kestrel.ui.GlassDefaults
+import xyz.draumaz.kestrel.ui.GlassSupported
+import xyz.draumaz.kestrel.ui.glass
+import xyz.draumaz.kestrel.ui.glassOr
 import androidx.compose.runtime.SideEffect
 import xyz.draumaz.kestrel.feature.media.findActivity
 
@@ -978,14 +982,24 @@ internal fun FloatingNav(
     val signedIn = app.session.username.isNotEmpty()
     LaunchedEffect(session, signedIn) { if (signedIn) app.feed.loadMe() }
     val avatar = me?.iconUrl?.takeIf { signedIn }
+    val navContainer = if (dark) cs.surfaceContainerHigh else cs.surfaceContainer
     Box(modifier.navigationBarsPadding().padding(bottom = 20.dp)) {
         Surface(
             Modifier
                 .height(64.dp)
-                .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f)),
+                .then(
+                    if (GlassSupported) {
+                        // Frosted glass on Android 17 QPR2: the cards scrolling under the pill
+                        // blur through a wash of its usual colour. The shadow goes, since it
+                        // would smudge through a see-through surface.
+                        Modifier.glass(shape = shape, tint = navContainer.copy(alpha = GlassDefaults.CardTint))
+                    } else {
+                        Modifier.shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+                    },
+                ),
             shape = shape,
-            // Fully solid so it stays legible over images.
-            color = if (dark) cs.surfaceContainerHigh else cs.surfaceContainer,
+            // Solid below the glass so it stays legible over images; clear under it.
+            color = glassOr(navContainer),
             border = if (outline) BorderStroke(1.dp, cs.outlineVariant) else null,
         ) {
             Row(
