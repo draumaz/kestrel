@@ -1,6 +1,7 @@
 package xyz.draumaz.kestrel.feature.feed
 
 import androidx.compose.foundation.lazy.rememberLazyListState
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -88,7 +89,7 @@ private fun OfflineRow(t: OfflineThread) {
             title = { Text(t.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             subtitle = { Text("${subredditName(t.subreddit)} · saved ${timeAgo(t.savedAt)}") },
             leading = { Icon(Icons.Rounded.OfflinePin, null) },
-            modifier = Modifier.background(cs.surface),
+            modifier = Modifier.background(cs.surface).keyTapHaptic(),
             onClick = { nav.push(Route.Post(t.subreddit.ifEmpty { "_" }, t.id)) },
         )
     }

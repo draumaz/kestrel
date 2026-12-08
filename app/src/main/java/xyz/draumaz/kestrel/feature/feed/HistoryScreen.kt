@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import xyz.draumaz.kestrel.core.timeAgo
 import xyz.draumaz.kestrel.state.HistoryEntry
 import xyz.draumaz.kestrel.ui.SearchIcon
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
@@ -296,6 +297,7 @@ private fun HistoryRow(
             .fillMaxWidth()
             .background(if (selected) cs.secondaryContainer else cs.surfaceContainerLow)
             .clickable(onClick = onClick)
+            .keyTapHaptic()
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

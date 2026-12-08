@@ -56,7 +56,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import xyz.draumaz.kestrel.feature.feed.Haptics
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,7 +65,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import xyz.draumaz.kestrel.feature.settings.confirmDialog
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.luminance
@@ -945,7 +945,7 @@ private fun FloatingNav(
     val cs = MaterialTheme.colorScheme
     val dark = cs.surface.luminance() < 0.5f
     val shape = RoundedCornerShape(32.dp)
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     // Each tab's horizontal span in the row, for drag hit-testing.
     val spans = remember { arrayOfNulls<ClosedFloatingPointRange<Float>>(navItems.size) }
     // A tab that left the bar keeps no span to be dragged onto.
@@ -976,7 +976,7 @@ private fun FloatingNav(
                         fun pick(x: Float) {
                             val i = spans.indexOfFirst { it != null && x in it }
                             if (i >= 0 && i != current) {
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                Haptics.tap(view)
                                 select(i)
                             }
                         }

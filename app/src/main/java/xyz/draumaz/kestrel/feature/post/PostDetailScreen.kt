@@ -198,7 +198,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import xyz.draumaz.kestrel.feature.feed.Haptics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -210,7 +210,7 @@ import androidx.compose.material3.LocalTextStyle
 import kotlin.math.roundToInt
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -338,7 +338,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     // The "single thread" capsule, swiped away (#264).
     var pillDismissed by rememberSaveable { mutableStateOf(false) }
     if (focusCommentId == null) ThreadPosition(postId, listState, flat, settled = !ui.loading && !ui.fullPagePending) { backNotice = true }
-    val haptic = LocalHapticFeedback.current
+    val hapticView = LocalView.current
 
     // In-post comment search. Matches by fullname, not list position:
     // collapsing or loading more replies shifts positions.
@@ -529,12 +529,12 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     onNextNew = { jumpNext(match = ::isNew) },
                     onOp = { jumpNext { it.author == opAuthor } },
                     onPrevOp = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        Haptics.tap(hapticView)
                         jumpNext(backwards = true) { it.author == opAuthor }
                     },
                     onMine = { jumpNext { it.author == username } },
                     onPrevMine = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        Haptics.tap(hapticView)
                         jumpNext(backwards = true) { it.author == username }
                     },
                     button = settings.threadFab,
@@ -545,7 +545,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     onAsk = if (!aiKey.isNullOrEmpty()) ({ showAskSheet(thread.post, flat) { id -> revealId = id } }) else null,
                     onNext = { jumpNext { it.depth == 0 } },
                     onPrev = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        Haptics.tap(hapticView)
                         prevTopLevel()
                     },
                     onPrevTop = ::prevTopLevel,
@@ -1790,7 +1790,7 @@ private fun CommentTile(
 ) {
     val cs = MaterialTheme.colorScheme
     val votes = LocalVoteColors.current
-    val haptic = LocalHapticFeedback.current
+    val hapticView = LocalView.current
     val nav = LocalNavigator.current
     val tapToCollapse = settings.tapToCollapse
     val depth = comment.depth
@@ -1862,7 +1862,7 @@ private fun CommentTile(
                     .combinedClickable(
                         onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
                         onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            Haptics.tap(hapticView)
                             if (revealOnLongPress && !collapsed) reveal() else toggle()
                         },
                     )
@@ -2340,7 +2340,7 @@ private fun CalmCommentRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val votes = LocalVoteColors.current
-    val haptic = LocalHapticFeedback.current
+    val hapticView = LocalView.current
     val nav = LocalNavigator.current
     val tapToCollapse = settings.tapToCollapse
     val depth = comment.depth.coerceIn(0, 8)
@@ -2412,7 +2412,7 @@ private fun CalmCommentRow(
                     .combinedClickable(
                         onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
                         onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            Haptics.tap(hapticView)
                             if (revealOnLongPress && !collapsed) reveal() else toggle()
                         },
                     ),

@@ -27,14 +27,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import xyz.draumaz.kestrel.feature.feed.Haptics
 import xyz.draumaz.kestrel.feature.feed.SwipeBackground
 import xyz.draumaz.kestrel.feature.feed.detectSwipeDrags
 import kotlinx.coroutines.Job
@@ -108,7 +108,7 @@ fun SwipeActions(
     // Far enough for the pill to take real space, with the row still in view.
     val maxDrag = with(LocalDensity.current) { paneSize().width.toPx() } * 0.45f
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val startSpec by rememberUpdatedState(start)
     val endSpec by rememberUpdatedState(end)
     var dx by remember { mutableFloatStateOf(0f) }
@@ -165,7 +165,7 @@ fun SwipeActions(
                 dx = next
                 if (!fired && abs(dx) >= threshold) {
                     fired = true
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    Haptics.tap(view)
                 } else if (fired && abs(dx) < threshold) {
                     fired = false
                 }

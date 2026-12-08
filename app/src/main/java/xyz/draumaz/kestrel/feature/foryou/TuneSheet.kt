@@ -29,8 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import xyz.draumaz.kestrel.feature.feed.Haptics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.draumaz.kestrel.app
@@ -56,8 +56,8 @@ fun showTuneSheet(post: Post) {
 
     Overlays.launch { dismiss ->
         OverlaySheet<() -> Unit>(done = { after -> dismiss(); after?.invoke() }) { close ->
-            val haptics = LocalHapticFeedback.current
-            LaunchedEffect(Unit) { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+            val view = LocalView.current
+            LaunchedEffect(Unit) { Haptics.tap(view) }
             val cs = MaterialTheme.colorScheme
             val explicit by m.explicit.state.collectAsStateWithLifecycle()
             val mutedSet by m.muted.state.collectAsStateWithLifecycle()

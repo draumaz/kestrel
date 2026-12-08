@@ -3,7 +3,6 @@ package xyz.draumaz.kestrel.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -19,7 +18,6 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.window.DialogWindowProvider
 import xyz.draumaz.kestrel.app
 
@@ -31,8 +29,9 @@ import xyz.draumaz.kestrel.app
  * hundred buttons, so rather than touching every call site this watches taps
  * at each window (the activity's, and every Compose dialog / bottom sheet's)
  * and asks the Compose root's semantics tree what is under the finger. Only
- * nodes with a click action and a button-like [Role] count, so tapping a post
- * card, a comment or a link stays silent.
+ * nodes with a click action and a button-like [Role] (or [KeyTap], such as
+ * post cards and custom action buttons) count, so tapping a comment or a link
+ * stays silent.
  *
  * Why the window and not the view: AndroidComposeView overrides
  * dispatchTouchEvent without calling super, so a View.OnTouchListener on it
@@ -41,8 +40,8 @@ import xyz.draumaz.kestrel.app
  * Window, so they stay silent.
  *
  * Intensity matches the draumaz apps (Sustenance, Nickel): the system's
- * VIRTUAL_KEY tap for presses, TOGGLE_ON / TOGGLE_OFF for switches. All go
- * through [View.performHapticFeedback], so the phone's own "Touch feedback"
+ * VIRTUAL_KEY tap for all presses and toggles. All go through
+ * [View.performHapticFeedback], so the phone's own "Touch feedback"
  * setting still has the last word.
  */
 object ButtonHaptics {
@@ -146,10 +145,6 @@ object ButtonHaptics {
             if (KeyTap in c) return HapticFeedbackConstants.VIRTUAL_KEY
             val role = c.getOrNull(SemanticsProperties.Role) ?: return null
             if (role !in ROLES) return null
-            val toggle = c.getOrNull(SemanticsProperties.ToggleableState)
-            if ((role == Role.Switch || role == Role.Checkbox) && toggle != null && Build.VERSION.SDK_INT >= 34) {
-                return if (toggle == ToggleableState.On) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.TOGGLE_ON
-            }
             return HapticFeedbackConstants.VIRTUAL_KEY
         }
 

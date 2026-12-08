@@ -207,10 +207,11 @@ fun rememberCoverRequest(url: String?, widthPx: Int, heightPx: Int): ImageReques
     }
 }
 
-/** Haptics with Flutter's Android mapping (HapticFeedback.* → View constants). */
+/** Unified app haptics: crisp VIRTUAL_KEY tap matching button/row presses. */
 object Haptics {
-    fun medium(view: View) = view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-    fun selection(view: View) = view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    fun tap(view: View) = view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+    fun medium(view: View) = tap(view)
+    fun selection(view: View) = tap(view)
 }
 
 @Composable

@@ -523,7 +523,7 @@ private val TitleLineHeight = 1.25.em
 @Composable
 private fun LargeCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val cs = MaterialTheme.colorScheme
-    BloomCard(dim, onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
+    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 6.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(10.dp))
@@ -564,7 +564,7 @@ private fun LargeCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow:
 @Composable
 private fun CardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val cs = MaterialTheme.colorScheme
-    BloomCard(dim, onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
+    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 6.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(10.dp))
@@ -601,7 +601,7 @@ private fun CardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow:
 /** "Mini cards" — compact: header + title with a small side thumbnail, full action row below. */
 @Composable
 private fun MiniCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
-    BloomCard(dim, onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
+    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
         Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 6.dp, bottom = 4.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(8.dp))
@@ -896,6 +896,7 @@ private fun CrosspostLine(p: Post) {
             .clickable(enabled = p.crosspostId != null, onClickLabel = "Open the original post") {
                 nav.push(Route.Post(from, p.crosspostId!!))
             }
+            .keyTapHaptic()
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1314,7 +1315,7 @@ private fun rememberCalmLive(p: Post): CalmLive {
 private fun CalmCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val live = rememberCalmLive(p)
     CompositionLocalProvider(LocalCalmOnCard provides true) {
-        BloomCard(dim, onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(CalmOuter)), color = calmCardColor(), glow = glow) {
+        BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(CalmOuter)), color = calmCardColor(), glow = glow) {
             Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 10.dp, bottom = 10.dp)) {
                 Column(Modifier.padding(end = 6.dp)) { CalmBody(p, a, s, RoundedCornerShape(corner(CalmMediaRadius))) }
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1339,6 +1340,7 @@ private fun CalmCardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, g
     CompositionLocalProvider(LocalCalmOnCard provides true) {
         Column(Modifier.padding(horizontal = 2.dp).then(dim), verticalArrangement = Arrangement.spacedBy(CalmGap)) {
             BloomCard(
+                Modifier.keyTapHaptic(),
                 onClick = a::openDetail,
                 onLongClick = a::tune,
                 shape = RoundedCornerShape(topStart = corner(CalmOuter), topEnd = corner(CalmOuter), bottomStart = corner(CalmInner), bottomEnd = corner(CalmInner)),
@@ -1351,6 +1353,7 @@ private fun CalmCardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, g
             }
             if (hasMedia) CalmMedia(p, a, s, RoundedCornerShape(corner(CalmInner)), topPad = 0.dp)
             BloomCard(
+                Modifier.keyTapHaptic(),
                 onClick = a::openDetail,
                 onLongClick = a::tune,
                 shape = RoundedCornerShape(topStart = corner(CalmInner), topEnd = corner(CalmInner), bottomStart = corner(CalmOuter), bottomEnd = corner(CalmOuter)),
@@ -1899,7 +1902,7 @@ private fun CompactCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glo
     val cs = MaterialTheme.colorScheme
     val link = p.type == PostType.LINK
     BloomCard(
-        Modifier.bleedX(LocalFeedSideInset.current).then(dim),
+        Modifier.bleedX(LocalFeedSideInset.current).then(dim).keyTapHaptic(),
         onClick = a::openDetail,
         onLongClick = a::tune,
         shape = RoundedCornerShape(0.dp),
@@ -1944,7 +1947,7 @@ private fun CompactCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glo
 private fun CompactCardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val cs = MaterialTheme.colorScheme
     BloomCard(
-        Modifier.padding(horizontal = 3.dp).then(dim),
+        Modifier.padding(horizontal = 3.dp).then(dim).keyTapHaptic(),
         onClick = a::openDetail,
         onLongClick = a::tune,
         shape = RoundedCornerShape(corner(14.dp)),
