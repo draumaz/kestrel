@@ -32,6 +32,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +132,19 @@ private val MinSplitHeight = 400.dp
 /** Spacer between two seamless side-by-side panes, holding the draggable resize handle. */
 private val SplitHandleGap = 16.dp
 
+/** The least-wide list pane of a resizable split, so its narrowest detent stays readable. */
+private val MinListPaneWidth = 300.dp
+
+/** A resizable two-pane split at [ratio] of the usable width ([total] less the handle's gap). */
+private fun resizableSplit(total: Dp, ratio: Float): PaneSplit {
+    val gap = SplitHandleGap
+    val usable = (total - gap).coerceAtLeast(0.dp)
+    val wanted = usable * ratio
+    // Floor only when both panes can still be given room; a narrower window uses the raw ratio.
+    val start = if (usable >= MinListPaneWidth * 2) wanted.coerceAtLeast(MinListPaneWidth) else wanted
+    return PaneSplit(start, gap, usable - start, resizable = true)
+}
+
 /** Two-pane split proportion snapped strictly to 40/60, 50/50, and 60/40 detents. */
 class SplitRatioState(
     initialRatio: Float,
@@ -141,12 +155,20 @@ class SplitRatioState(
         private set
     var dragging by mutableStateOf(false)
 
+    /**
+     * Bumped whenever the split moves by hand — a drag's release, a fling's settle, or an
+     * accessibility set — but never by [animateTo]. KestrelActivity compares it across post taps:
+     * a hand-moved split is respected until the last thread closes.
+     */
+    var userMoves by mutableIntStateOf(0)
+        private set
+
     fun startDrag() {
         rawRatio = ratio
         dragging = true
     }
 
-    /** Updates the live drag position; returns true when crossing a sticky detent (30/50/70). */
+    /** Updates the live drag position; returns true when crossing a sticky detent (40/50/60). */
     fun dragBy(deltaFraction: Float): Boolean {
         val prev = rawRatio
         val next = (prev + deltaFraction).coerceIn(SplitRatioMin, SplitRatioMax)
@@ -160,12 +182,14 @@ class SplitRatioState(
         rawRatio = settled
         ratio = settled
         dragging = false
+        userMoves++
     }
 
     fun setAndPersist(value: Float) {
         val settled = nearestDetent(value.coerceIn(SplitRatioMin, SplitRatioMax))
         rawRatio = settled
         ratio = settled
+        userMoves++
     }
 
     /** Smoothly glides the split handle to [target] (cancels if the user starts dragging). */
@@ -186,13 +210,14 @@ class SplitRatioState(
     }
 
     /**
-     * Kinetic release: always snaps to one of the sticky detents (30/70, 50/50, 70/30) with a
+     * Kinetic release: always snaps to one of the sticky detents (40/60, 50/50, 60/40) with a
      * bouncy spring carrying the finger's release velocity.
      */
     suspend fun flingAndSettle(ratioVelocity: Float, onSnap: () -> Unit) {
         val target = flingTarget(rawRatio, ratioVelocity)
         rawRatio = target
         dragging = false
+        userMoves++
         if (abs(ratio - target) > 0.01f) onSnap()
         animate(
             initialValue = ratio,
@@ -240,7 +265,7 @@ class SplitRatioState(
     }
 }
 
-/** Remembers the sticky two-pane split state, defaulting to 70/30 when no post is open. */
+/** Remembers the sticky two-pane split state, defaulting to 60/40 when no post is open. */
 @Composable
 fun rememberSplitRatioState(hasThread: Boolean = false): SplitRatioState {
     val size = LocalWindowInfo.current.containerSize
@@ -391,11 +416,7 @@ fun rememberPaneSplit(customRatio: Float? = null): PaneSplit? {
                         val (start, gap) = gutter(vertical.bounds.left.toDp(), vertical.bounds.right.toDp(), duoHinge)
                         PaneSplit(start, gap, width - start - gap, hinge = true)
                     } else {
-                        val gap = SplitHandleGap
-                        val usable = (width - gap).coerceAtLeast(0.dp)
-                        val ratio = (customRatio ?: 0.5f).coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax)
-                        val start = usable * ratio
-                        PaneSplit(start, gap, usable - start, resizable = true)
+                        resizableSplit(width, (customRatio ?: 0.5f).coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax))
                     }
                 }
                 horizontal != null -> {
@@ -404,12 +425,8 @@ fun rememberPaneSplit(customRatio: Float? = null): PaneSplit? {
                 }
                 // Wide seamless window (tablet, or single-screen Duo in landscape): resizable two panes.
                 !spannedSize && width >= ExpandedWidth && height >= MinSplitHeight -> {
-                    val gap = SplitHandleGap
-                    val usable = (width - gap).coerceAtLeast(0.dp)
-                    val ratio = (customRatio ?: SplitRatioState.DefaultSplitRatio)
-                        .coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax)
-                    val start = usable * ratio
-                    PaneSplit(start, gap, usable - start, resizable = true)
+                    resizableSplit(width, (customRatio ?: SplitRatioState.DefaultSplitRatio)
+                        .coerceIn(SplitRatioState.ElasticMin, SplitRatioState.ElasticMax))
                 }
                 else -> null
             }

@@ -142,6 +142,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -419,17 +420,38 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     val splitRatio = rememberSplitRatioState(hasThread = hasThread)
     val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
     val unfold = rememberUnfold(split)
-    // Auto-glide the resizable split to 40/60 when opening a post, and back to 60/40 when none are open.
+    // Auto-glide the resizable split to 40/60 on every post tap (the thread reads best wide, the
+    // feed keeps browsing narrow), and back to 60/40 when no threads are open. A hand-dragged
+    // split wins: once the handle has been moved by hand, taps stop snapping it back until the
+    // last thread closes.
     var hadThread by remember { mutableStateOf(hasThread) }
-    LaunchedEffect(hasThread, split?.resizable) {
+    var lastThread by remember { mutableStateOf(detailThreads.lastOrNull()?.postId) }
+    var userGlide by remember { mutableIntStateOf(splitRatio.userMoves) }
+    LaunchedEffect(detailThreads.lastOrNull()?.postId, split?.resizable) {
+        val top = detailThreads.lastOrNull()?.postId
         if (split?.resizable == true && !splitRatio.dragging) {
-            if (hasThread && !hadThread) {
-                splitRatio.animateTo(SplitRatioState.FirstPostRatio)
-            } else if (!hasThread && hadThread) {
-                splitRatio.animateTo(SplitRatioState.EmptyThreadRatio)
+            when {
+                top == null -> {
+                    if (hadThread) splitRatio.animateTo(SplitRatioState.EmptyThreadRatio)
+                    // The next thread starts fresh: a drag since then no longer counts against it.
+                    userGlide = splitRatio.userMoves
+                }
+                top != lastThread && (!hadThread || splitRatio.userMoves == userGlide) ->
+                    splitRatio.animateTo(SplitRatioState.FirstPostRatio)
             }
         }
         hadThread = hasThread
+        lastThread = top
+    }
+
+    // Tapping the floating nav pill asks for the feed's company: glide the resizable split to
+    // 60/40 (wide list, thread tucked away). Hinge-pinned splits (the Duo, folded devices) can't
+    // move, and a drag in flight keeps its course.
+    fun pillSelected(index: Int, select: (Int) -> Unit) {
+        select(index)
+        if (split?.resizable == true && !splitRatio.dragging) {
+            navigator.scope.launch { splitRatio.animateTo(SplitRatioState.EmptyThreadRatio) }
+        }
     }
     LaunchedEffect(split != null) {
         if (split != null) {
@@ -524,7 +546,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .graphicsLayer { translationY = size.height * pill.hideOffset() },
-                                    onSelected = pill.onSelected,
+                                    onSelected = { pillSelected(it, pill.onSelected) },
                                 )
                             }
                         }
@@ -590,7 +612,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     .graphicsLayer {
                                         translationY = if (fixedInTwoPane) 0f else size.height * pill.hideOffset()
                                     },
-                                onSelected = pill.onSelected,
+                                onSelected = { pillSelected(it, pill.onSelected) },
                             )
                         }
                     }
