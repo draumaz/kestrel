@@ -145,6 +145,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -490,6 +491,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     if (pillState != null) lastPill = pillState
     val showPill = onNavPage && pillState != null
 
+    // The pill hides with the feed in every posture, laptop included; its hide progress as a
+    // stable lambda for the thread pane's floating buttons to follow down (LocalNavHidden).
+    val anchoredPill by rememberUpdatedState(pillState ?: lastPill)
+    val anchoredHidden: () -> Float = remember { { anchoredPill?.hideOffset()?.coerceIn(0f, 1f) ?: 0f } }
+
     // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
     DisposableEffect(controller) {
         val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, dest, _ ->
@@ -510,7 +516,19 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         LocalOpenThread provides if (split != null) detailThreads.lastOrNull()?.postId else null,
     ) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Box(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(navDock) {
+                    // Every touch anywhere in the window counts as an interaction for the
+                    // pill's idle re-reveal (navShownOrIdleReveal); seen first, never consumed.
+                    awaitEachGesture {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            navDock.lastInteraction = android.os.SystemClock.uptimeMillis()
+                        }
+                    }
+                },
+            ) {
             // In seamless resizable two-pane, the nav pill sits outside the clipped start pane
             // (so it is never clipped during elastic resize overshoot) while still matching
             // startPane's width so it stays centred in the left pane at every split size; on a
@@ -556,7 +574,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
             if (split != null) {
                 // The thread's floating buttons rise above the docked nav in laptop posture (aboveFloatingNav).
                 val dockedPill = if (docked != null && showPill) pillState else null
-                CompositionLocalProvider(LocalNavHidden provides if (docked != null && showPill) NavShown else null) {
+                CompositionLocalProvider(LocalNavHidden provides if (docked != null && showPill) anchoredHidden else null) {
                     PaneBack(enabled = threadTakesBack) {
                         ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
                     }
@@ -565,7 +583,12 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                     // Over the thread pane; it works the main pane, so a touch makes that the one in use.
                     // Only the pill takes touches: the rest of the screen is the thread's.
                     Box(docked.endPane) {
-                        Box(Modifier.align(Alignment.BottomCenter).notePane(navigator, end = false)) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .notePane(navigator, end = false)
+                                .graphicsLayer { translationY = size.height * dockedPill.hideOffset() },
+                        ) {
                             FloatingNav(
                                 selected = dockedPill.selected,
                                 unread = dockedPill.unread,
@@ -609,9 +632,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     .align(Alignment.BottomCenter)
                                     .wrapContentWidth(unbounded = fixedInTwoPane)
                                     .notePane(navigator, end = false)
-                                    .graphicsLayer {
-                                        translationY = if (fixedInTwoPane) 0f else size.height * pill.hideOffset()
-                                    },
+                                    // Hides with the feed in every posture, two-pane included.
+                                    .graphicsLayer { translationY = size.height * pill.hideOffset() },
                                 onSelected = { pillSelected(it, pill.onSelected) },
                             )
                         }
@@ -646,9 +668,6 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         } }
     }
 }
-
-/** The docked nav never hides (LocalNavHidden: 0 = shown). */
-private val NavShown: () -> Float = { 0f }
 
 /**
  * Clips a pane (its pages slide in and out) and, stacked, drops the system bar it doesn't touch:

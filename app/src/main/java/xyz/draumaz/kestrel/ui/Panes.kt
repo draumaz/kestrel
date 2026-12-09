@@ -33,11 +33,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -576,6 +578,13 @@ class NavDock {
     /** True when the pill lives on the bottom screen (laptop posture), not in the main pane. */
     var external by mutableStateOf(false)
 
+    /**
+     * Uptime millis of the last touch anywhere in the app's window, stamped by
+     * KestrelActivity's root pointer observer: [navShownOrIdleReveal] waits this out before
+     * gliding a hidden pill back.
+     */
+    var lastInteraction by mutableLongStateOf(0L)
+
     /** The active nav pill state (topmost registered page), or null when none. */
     val state: NavPillState? get() = entries.lastOrNull()?.second
 
@@ -591,3 +600,29 @@ class NavDock {
 
 /** The app's anchored [NavDock], hosted outside the NavHost by KestrelActivity. */
 val LocalNavDock = staticCompositionLocalOf<NavDock?> { null }
+
+/**
+ * Whether the nav pill is showing: [shown] (and not [blocked], e.g. the side bar open), or —
+ * once that has gone false and no finger has touched the screen for a couple of seconds —
+ * true again while you read (the post detail's idle rule). The next touch cancels the reveal
+ * and the wait starts over; the stamp is read only inside the effect, so touches never
+ * recompose the caller.
+ */
+@Composable
+fun navShownOrIdleReveal(shown: Boolean, blocked: Boolean = false, dock: NavDock?): Boolean {
+    val base = shown && !blocked
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(base, blocked, dock) {
+        if (base || blocked) return@LaunchedEffect
+        var wait: Job? = null
+        snapshotFlow { dock?.lastInteraction }.collect {
+            revealed = false
+            wait?.cancel()
+            wait = launch { delay(NAV_IDLE_REVEAL_MS); revealed = true }
+        }
+    }
+    return base || (!blocked && revealed)
+}
+
+/** How long the screen must stay untouched before a hidden nav pill glides back. */
+private const val NAV_IDLE_REVEAL_MS = 2_000L

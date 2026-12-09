@@ -160,6 +160,7 @@ import xyz.draumaz.kestrel.nav.Route
 import xyz.draumaz.kestrel.ui.Overlays
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
+import xyz.draumaz.kestrel.ui.navShownOrIdleReveal
 import xyz.draumaz.kestrel.ui.NavPillState
 import xyz.draumaz.kestrel.ui.GlassDefaults
 import xyz.draumaz.kestrel.ui.GlassSupported
@@ -395,8 +396,11 @@ fun HomeScreen() {
         allTabs = true
     }
 
+    // Hide while scrolling down; once hidden it glides back after a couple of seconds without
+    // a touch (the post detail's idle rule), and the next touch sends it away again.
+    val navVisible = navShownOrIdleReveal(chrome, blocked = drawer.targetValue == DrawerValue.Open, dock = dock)
     val navOffset by animateFloatAsState(
-        if (chrome && drawer.targetValue != DrawerValue.Open) 0f else 1.4f,
+        if (navVisible) 0f else 1.4f,
         tween(220, easing = FastOutSlowInEasing),
         label = "nav",
     )
@@ -518,7 +522,9 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
     val dock = LocalNavDock.current?.takeIf { bottomBar }
     val navHere = bottomBar && (dock == null || !dock.external)
     LiftSnackbars(navHere)
-    val navOffset by animateFloatAsState(if (shown) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
+    // As on Home: hidden by scrolling down, back after a couple of seconds untouched.
+    val navVisible = navShownOrIdleReveal(shown, dock = dock)
+    val navOffset by animateFloatAsState(if (navVisible) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
     val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
     CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { navHere }) {
         Box(Modifier.fillMaxSize()) {
