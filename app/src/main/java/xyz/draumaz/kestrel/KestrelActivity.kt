@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
@@ -488,9 +489,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     ) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { Box(Modifier.fillMaxSize()) {
-            // In seamless resizable two-pane, the nav pill anchors at full-window BottomCenter
-            // so it never moves or gets clipped when resizing panes; on a physical hinge it stays
-            // in startPane (side-by-side) or endPane (laptop posture) so it never straddles the hinge.
+            // In seamless resizable two-pane, the nav pill sits outside the clipped start pane
+            // (so it is never clipped during elastic resize overshoot) while still matching
+            // startPane's width so it stays centred in the left pane at every split size; on a
+            // physical hinge it stays in startPane (side-by-side) or endPane (laptop posture)
+            // so it never straddles the hinge.
             val pillInStartPane = split != null && split.hinge && !split.stacked
             val pillInWindow = split == null || split.resizable
             // Always this one Box, split or not, so spanning never recreates the app's pages.
@@ -565,7 +568,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 val fixedInTwoPane = split?.resizable == true
                 AnimatedVisibility(
                     visible = showPill,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = if (fixedInTwoPane) split.startPane else Modifier.fillMaxSize(),
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(120)),
                 ) {
@@ -581,8 +584,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                 showLabels = pill.showLabels,
                                 outline = pill.outline,
                                 modifier = Modifier
-                                    .align(if (fixedInTwoPane) Alignment.BottomStart else Alignment.BottomCenter)
-                                    .then(if (fixedInTwoPane) Modifier.padding(start = 16.dp) else Modifier)
+                                    .align(Alignment.BottomCenter)
+                                    .wrapContentWidth(unbounded = fixedInTwoPane)
                                     .notePane(navigator, end = false)
                                     .graphicsLayer {
                                         translationY = if (fixedInTwoPane) 0f else size.height * pill.hideOffset()
