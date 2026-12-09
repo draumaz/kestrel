@@ -1167,7 +1167,7 @@ fun SettingsList(
         )
         switch(
             "Hide thread buttons while scrolling",
-            "They step aside while your finger scrolls a thread and come back when it stops",
+            "They step aside scrolling down a thread, back on the way up or after a couple of seconds untouched",
             Icons.Rounded.UnfoldLess, s.threadButtonsHideOnScroll, ctrl::setThreadButtonsHideOnScroll,
         )
         switch(
