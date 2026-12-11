@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -42,6 +43,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -63,6 +67,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
@@ -71,7 +76,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.feature.feed.Haptics
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 import kotlin.math.roundToInt
 
 /*
@@ -127,7 +134,118 @@ data class PaneSplit(
 private fun Modifier.placeAtEnd(): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     layout(constraints.maxWidth, constraints.maxHeight) {
-        placeable.place(constraints.maxWidth - placeable.width, 0)
+        // Relative, so the trailing edge is the left one in a right-to-left layout.
+        placeable.placeRelative(constraints.maxWidth - placeable.width, 0)
+    }
+}
+
+/*
+ * The swap, as a card shuffle: the layout flips to its new side at once (so touches land where
+ * the panes are going), and a single progress — 0 at the unswapped places, 1 at the swapped ones —
+ * carries the panes there in the draw phase. Both lift off the window as they leave (a little
+ * smaller, the app's 28dp corners, the wall behind dimming), the app pane passing over the
+ * thread pane, and settle flat again as they land. Swapping again mid-flight retargets the same
+ * spring, keeping its speed, so it turns around instead of jumping.
+ */
+
+/** Which side the panes are on, and the glide between the two. */
+@Stable
+class PaneSwapState {
+    /** The app on the far side and the threads on the near one. */
+    var swapped by mutableStateOf(false)
+        private set
+
+    /** 0 at the unswapped places, 1 at the swapped ones; read only in the draw phase. */
+    internal val progress = Animatable(0f)
+
+    /** Lift off the window, 0 at rest to 1 halfway across. */
+    val lift: Float get() = swapLift(progress.value)
+
+    internal fun toggle(scope: kotlinx.coroutines.CoroutineScope) {
+        swapped = !swapped
+        // Launched before the running glide is cancelled, so it picks up that glide's velocity.
+        scope.launch { progress.animateTo(if (swapped) 1f else 0f, PaneSwapSpring) }
+    }
+}
+
+/** The panes' swap state, and the toggle that sends them across. */
+@Composable
+fun rememberPaneSwap(): Pair<PaneSwapState, () -> Unit> {
+    val state = remember { PaneSwapState() }
+    val scope = rememberCoroutineScope()
+    return state to remember(state, scope) { { state.toggle(scope) } }
+}
+
+/**
+ * Near-critically damped, the split resize's stiffness family: a full-width move that lands with
+ * barely a settle (~1% overshoot) rather than the resize's livelier bounce.
+ */
+private val PaneSwapSpring = spring(dampingRatio = 0.84f, stiffness = 260f, visibilityThreshold = 0.0005f)
+
+private fun swapLift(p: Float): Float {
+    val c = p.coerceIn(0f, 1f)
+    return if (c == 0f || c == 1f) 0f else sin(PI.toFloat() * c).coerceAtLeast(0f)
+}
+
+/** How much each pane shrinks at the top of the lift: the one passing under shrinks more. */
+private const val SwapOverShrink = 0.05f
+private const val SwapUnderShrink = 0.10f
+
+/** The under pane's dim at the top of the lift, so it reads as further away. */
+private const val SwapUnderDim = 0.14f
+
+/** The lifted panes' corners: the app's large-container radius. */
+private val SwapCorner = 28.dp
+private val SwapElevation = 8.dp
+
+/** What a [paneSwap] dresses: the app pane (passes over), the thread pane (under), or something riding on the app pane. */
+enum class SwapRole { App, Thread, AppOverlay }
+
+/**
+ * Carries a pane (sized and placed by [PaneSplit.startPane] or [PaneSplit.endPane], so put this
+ * right after it) across to its new side as [swap] glides. Nothing moves when stacked.
+ */
+@Composable
+fun Modifier.paneSwap(split: PaneSplit, swap: PaneSwapState, role: SwapRole): Modifier {
+    if (split.stacked) return this
+    val dir = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val surface = MaterialTheme.colorScheme.surface
+    return graphicsLayer {
+        val p = swap.progress.value
+        val home = if (split.swapped) 1f else 0f
+        translationX = dir * when (role) {
+            SwapRole.Thread -> (home - p) * (split.start + split.gap).toPx()
+            else -> (p - home) * (split.end + split.gap).toPx()
+        }
+        val l = swapLift(p)
+        if (l > 0f) {
+            val s = 1f - l * if (role == SwapRole.Thread) SwapUnderShrink else SwapOverShrink
+            scaleX = s
+            scaleY = s
+            if (role != SwapRole.AppOverlay) {
+                shape = RoundedCornerShape(SwapCorner * l)
+                clip = true
+            }
+            if (role == SwapRole.App) shadowElevation = (SwapElevation * l).toPx()
+        }
+    }.then(
+        if (role == SwapRole.AppOverlay) Modifier else Modifier.drawWithContent {
+            val l = swap.lift
+            // Opaque while lifted, so the card has a face against the dimmed wall behind.
+            if (l > 0f) drawRect(surface)
+            drawContent()
+            if (l > 0f && role == SwapRole.Thread) drawRect(Color.Black, alpha = SwapUnderDim * l)
+        },
+    )
+}
+
+/** The wall behind the panes, dimming as they lift during a swap. Draw it beneath both. */
+@Composable
+fun Modifier.paneSwapBackdrop(swap: PaneSwapState): Modifier {
+    val wall = MaterialTheme.colorScheme.surfaceContainerHighest
+    return drawBehind {
+        val l = swap.lift
+        if (l > 0f) drawRect(wall, alpha = l)
     }
 }
 
@@ -315,8 +433,8 @@ fun SplitPaneHandle(
     swapOnly: Boolean = false,
     /** Called on long-press: swaps which side the app and the threads sit on. */
     onSwap: (() -> Unit)? = null,
-    /** The swap slide's progress (1 = just swapped, 0 = settled), so the handle glides with the panes. */
-    swapSlide: () -> Float = { 0f },
+    /** The panes' swap, so the handle glides across with the gap. */
+    swap: PaneSwapState? = null,
 ) {
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -345,12 +463,27 @@ fun SplitPaneHandle(
     // The handle sits in the middle of the gap between the panes. A swapped resizable split
     // mirrors the panes, so the gap — and the handle with it — moves to the far side; over a
     // physical hinge the gap never moves, and the handle stays on the hinge.
-    val gapX = if (split.swapped && !split.hinge) split.end + split.gap / 2 else split.start + split.gap / 2
-    val prevGapX = if (!split.swapped && !split.hinge) split.end + split.gap / 2 else split.start + split.gap / 2
+    val nearX = split.start + split.gap / 2
+    val farX = split.end + split.gap / 2
+    val gapX = if (split.swapped && !split.hinge) farX else nearX
+    val dir = if (rtl) -1f else 1f
     Box(
         modifier = modifier
             .offset(x = gapX - 24.dp)
-            .graphicsLayer { translationX = swapSlide() * (prevGapX - gapX).toPx() }
+            .graphicsLayer {
+                if (swap != null) {
+                    if (!split.hinge) {
+                        translationX = dir * (lerp(nearX, farX, swap.progress.value) - gapX).toPx()
+                    }
+                    // Step out of the way while the two lifted panes cross over the divider, then
+                    // reappear in the new gap as they settle.
+                    val l = swap.lift
+                    if (l > 0f) {
+                        alpha = (1f - l * 1.4f).coerceIn(0f, 1f)
+                        scaleY = 1f - l * 0.25f
+                    }
+                }
+            }
             .size(48.dp, 64.dp)
             .semantics {
                 contentDescription = "Adjust split ratio"

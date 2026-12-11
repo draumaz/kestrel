@@ -112,8 +112,7 @@ import xyz.draumaz.kestrel.core.Analytics
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.PathEasing
@@ -170,6 +169,11 @@ import xyz.draumaz.kestrel.ui.LocalOpenThread
 import xyz.draumaz.kestrel.ui.PaneSplit
 import xyz.draumaz.kestrel.feature.home.LocalFloatingNav
 import xyz.draumaz.kestrel.ui.SplitPaneHandle
+import xyz.draumaz.kestrel.ui.PaneSwapState
+import xyz.draumaz.kestrel.ui.SwapRole
+import xyz.draumaz.kestrel.ui.paneSwap
+import xyz.draumaz.kestrel.ui.paneSwapBackdrop
+import xyz.draumaz.kestrel.ui.rememberPaneSwap
 import xyz.draumaz.kestrel.ui.SplitRatioState
 import xyz.draumaz.kestrel.ui.rememberPaneSplit
 import xyz.draumaz.kestrel.ui.rememberSplitRatioState
@@ -421,28 +425,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     // Two panes on tablets and across a foldable's fold or the Surface Duo's hinge: the app in
     // the start pane, threads in the end pane beside it. Signed out, one pane.
     val splitRatio = rememberSplitRatioState(hasThread = hasThread)
-    // Long-pressing the split handle swaps which side the app and the threads sit on. The panes
-    // slide across each other to their new side: the slide snaps to the far side's offset and
-    // springs home, read only in the draw phase.
-    var panesSwapped by remember { mutableStateOf(false) }
-    val swapSlide = remember { Animatable(0f) }
-    var swapFirst by remember { mutableStateOf(true) }
-    LaunchedEffect(panesSwapped) {
-        if (swapFirst) {
-            swapFirst = false
-            return@LaunchedEffect
-        }
-        swapSlide.snapTo(1f)
-        // Kinetic swap: launched with velocity toward the target so it snaps off under the
-        // finger, and underdamped so it arrives carrying speed and settles with a small bounce.
-        swapSlide.animateTo(
-            0f,
-            spring(dampingRatio = 0.8f, stiffness = 300f, visibilityThreshold = 0.0005f),
-            initialVelocity = -2.5f,
-        )
-    }
+    // Long-pressing the split handle swaps which side the app and the threads sit on; the panes
+    // lift and pass each other on the way (paneSwap), read only in the draw phase.
+    val (paneSwap, togglePaneSwap) = rememberPaneSwap()
     val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
-        ?.let { if (panesSwapped && !it.stacked) it.copy(swapped = true) else it }
+        ?.let { if (paneSwap.swapped && !it.stacked) it.copy(swapped = true) else it }
     val unfold = rememberUnfold(split)
     // Auto-glide the resizable split to 40/60 on every post tap (the thread reads best wide, the
     // feed keeps browsing narrow), and back to 60/40 when no threads are open. A hand-dragged
@@ -536,7 +523,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Box(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().paneSwapBackdrop(paneSwap),
             ) {
             // In seamless resizable two-pane, the nav pill sits outside the clipped start pane
             // (so it is never clipped during elastic resize overshoot) while still matching
@@ -550,12 +537,9 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 (split?.startPane ?: Modifier.fillMaxSize())
                     .then(
                         if (split != null) {
-                            Modifier.unfoldStart(unfold, { navigator.threadPaneActive }, split.swapped)
+                            Modifier.paneSwap(split, paneSwap, SwapRole.App)
+                                .unfoldStart(unfold, { navigator.threadPaneActive }, split.swapped)
                                 .paneInsets(split, end = false)
-                                .graphicsLayer {
-                                    translationX = swapSlide.value * (split.end + split.gap).toPx() *
-                                        if (split.swapped) -1f else 1f
-                                }
                         } else Modifier,
                     )
                     .notePane(navigator, end = false),
@@ -592,7 +576,12 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 // The thread's floating buttons rise above the docked nav in laptop posture (aboveFloatingNav).
                 CompositionLocalProvider(LocalFloatingNav provides (docked != null && showPill)) {
                     PaneBack(enabled = threadTakesBack) {
-                        ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold, { !navigator.threadPaneActive }, split.swapped), { swapSlide.value })
+                        // Beneath the app pane, which passes over it when the two swap sides.
+                        ThreadPane(
+                            split, navigator, viewers, detailThreads,
+                            Modifier.zIndex(-1f).unfoldEnd(unfold, { !navigator.threadPaneActive }, split.swapped),
+                            paneSwap,
+                        )
                     }
                 }
                 if (docked != null && dockedPill != null) {
@@ -623,8 +612,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                         split = split,
                         state = splitRatio,
                         swapOnly = !split.resizable,
-                        onSwap = { panesSwapped = !panesSwapped },
-                        swapSlide = { swapSlide.value },
+                        onSwap = togglePaneSwap,
+                        swap = paneSwap,
                         modifier = Modifier.align(Alignment.CenterStart),
                     )
                 }
@@ -633,7 +622,8 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 val fixedInTwoPane = split?.resizable == true
                 AnimatedVisibility(
                     visible = showPill,
-                    modifier = if (fixedInTwoPane) split.startPane else Modifier.fillMaxSize(),
+                    // Rides along with the app pane when the panes swap sides.
+                    modifier = if (fixedInTwoPane) split.startPane.paneSwap(split, paneSwap, SwapRole.AppOverlay) else Modifier.fillMaxSize(),
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(120)),
                 ) {
@@ -737,7 +727,7 @@ private fun ThreadPane(
     viewers: ViewerStack,
     threads: SnapshotStateList<Route.Post>,
     modifier: Modifier,
-    swapSlide: () -> Float = { 0f },
+    swap: PaneSwapState,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -758,8 +748,7 @@ private fun ThreadPane(
     val navOffsetPx = with(LocalDensity.current) { NAV_OFFSET.roundToPx() }
     CompositionLocalProvider(LocalNavigator provides navigator, LocalInEndPane provides true) {
         Box(
-            split.endPane.then(modifier).paneInsets(split, end = true)
-                .graphicsLayer { translationX = swapSlide() * (split.start + split.gap).toPx() * if (split.swapped) 1f else -1f }
+            split.endPane.paneSwap(split, swap, SwapRole.Thread).then(modifier).paneInsets(split, end = true)
                 .notePane(main, end = true),
         ) {
             NavHost(
