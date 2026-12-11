@@ -161,6 +161,7 @@ import xyz.draumaz.kestrel.feature.media.playsInline
 import xyz.draumaz.kestrel.feature.media.NsfwBlur
 import xyz.draumaz.kestrel.feature.media.postVideoUrl
 import xyz.draumaz.kestrel.feature.media.autoplayNow
+import xyz.draumaz.kestrel.feature.media.rememberPauseWhileScrolling
 import xyz.draumaz.kestrel.feature.post.hidePost
 import xyz.draumaz.kestrel.feature.post.showPostActionsSheet
 import xyz.draumaz.kestrel.feature.post.showReplySheet
@@ -1051,15 +1052,18 @@ private fun ArrivingFlair(p: Post, s: Settings, content: @Composable (UserFlair)
 private fun FeedImage(url: String, modifier: Modifier, brokenIcon: Boolean = false, standIn: String? = null) {
     val cs = MaterialTheme.colorScheme
     val request = rememberSizedRequest(url, feedDecodeWidth(), standIn)
+    // Animated images (GIF, animated WebP) hold their frame while the feed scrolls;
+    // their ~15 fps render-thread clock fights the scroll otherwise.
+    val pauseWhileScrolling = rememberPauseWhileScrolling()
     if (brokenIcon) {
         // AsyncImage, not SubcomposeAsyncImage: subcomposition is slow in a scrolling list.
         var failed by remember(url) { mutableStateOf(false) }
         Box(modifier, contentAlignment = Alignment.Center) {
-            AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
+            AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onSuccess = pauseWhileScrolling, onError = { failed = true })
             if (failed) Icon(Icons.Outlined.BrokenImage, null, tint = cs.onSurfaceVariant)
         }
     } else {
-        AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+        AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier, onSuccess = pauseWhileScrolling)
     }
 }
 

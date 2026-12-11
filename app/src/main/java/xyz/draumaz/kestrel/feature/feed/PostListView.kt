@@ -73,6 +73,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import xyz.draumaz.kestrel.ui.ModalBottomSheet
+import xyz.draumaz.kestrel.feature.media.LocalListScrolling
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -664,7 +665,9 @@ private fun FeedList(
     // and sit closer together.
     val display by remember { app.settings.state.map { it.postDisplay }.distinctUntilChanged() }.collectAsState(app.settings.value.postDisplay)
     val sideInset = listPadding.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
-    CompositionLocalProvider(LocalFeedSideInset provides sideInset) {
+    // Animated GIFs in cards pause while this list scrolls (see rememberPauseWhileScrolling);
+    // read through a lambda, so scrolling doesn't recompose the cards.
+    CompositionLocalProvider(LocalFeedSideInset provides sideInset, LocalListScrolling provides { listState.isScrollInProgress }) {
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,

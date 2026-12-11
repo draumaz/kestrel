@@ -183,6 +183,7 @@ fun GalleryM3Carousel(images: List<GalleryImage>, modifier: Modifier = Modifier,
     val nav = LocalNavigator.current
     val cs = MaterialTheme.colorScheme
     val decodeWidth = feedDecodeWidth()
+    val pauseWhileScrolling = rememberPauseWhileScrolling()
     val state = rememberCarouselState { images.size }
     Column(modifier.fillMaxWidth()) {
         HorizontalMultiBrowseCarousel(
@@ -211,6 +212,8 @@ fun GalleryM3Carousel(images: List<GalleryImage>, modifier: Modifier = Modifier,
                     contentDescription = "Image ${i + 1} of ${images.size}",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().then(if (covered) Modifier.blur(24.dp) else Modifier),
+                    // Animated images hold their frame while the feed scrolls.
+                    onSuccess = pauseWhileScrolling,
                     onError = { failed = true },
                 )
                 if (failed) Icon(Icons.Outlined.BrokenImage, null, tint = cs.onSurfaceVariant)
@@ -249,6 +252,7 @@ fun GalleryCarousel(images: List<GalleryImage>, modifier: Modifier = Modifier, t
     } else 16f / 9f
     val pager = rememberPagerState { images.size }
     val decodeWidth = feedDecodeWidth()
+    val pauseWhileScrolling = rememberPauseWhileScrolling()
     val sized = if (height != null) modifier.fillMaxWidth().height(height) else modifier.fillMaxWidth().aspectRatio(aspect)
     // The viewer grows out of the card's image and shrinks back into it (#319).
     Box(sized.mediaSource(revealKey, shape).clip(shape)) {
@@ -267,6 +271,8 @@ fun GalleryCarousel(images: List<GalleryImage>, modifier: Modifier = Modifier, t
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().then(if (covered) Modifier.blur(24.dp) else Modifier),
+                    // Animated images hold their frame while the feed scrolls.
+                    onSuccess = pauseWhileScrolling,
                     onError = { failed = true },
                 )
                 if (failed) Icon(Icons.Outlined.BrokenImage, null, tint = cs.onSurfaceVariant)
