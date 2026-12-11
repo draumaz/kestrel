@@ -260,7 +260,7 @@ fun SubredditScreen(name: String) {
     // The floating nav stays, as on Home: it hides with the floating button while scrolling
     // down, and is always there at the top of the list.
     val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
-    FloatingNavOver(shown = fab.expanded || atTop) {
+    FloatingNavOver {
     Scaffold(
         floatingActionButton = {
             FeedFab(

@@ -160,7 +160,6 @@ import xyz.draumaz.kestrel.nav.Route
 import xyz.draumaz.kestrel.ui.Overlays
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
-import xyz.draumaz.kestrel.ui.navShownOrIdleReveal
 import xyz.draumaz.kestrel.ui.NavPillState
 import xyz.draumaz.kestrel.ui.GlassDefaults
 import xyz.draumaz.kestrel.ui.GlassSupported
@@ -202,7 +201,6 @@ fun HomeScreen() {
     var index by rememberSaveable { mutableIntStateOf(0) }
     // Screen stats: which tab, by its name only.
     LaunchedEffect(index) { xyz.draumaz.kestrel.core.Analytics.homeTab(navItems[index].label) }
-    var chrome by rememberSaveable { mutableStateOf(true) }
     val unread by app.inbox.unreadCount.collectAsStateWithLifecycle()
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val inboxReselect by app.feed.tabReselect(2).collectAsStateWithLifecycle()
@@ -235,7 +233,6 @@ fun HomeScreen() {
     LaunchedEffect(openTab) {
         openTab?.let {
             index = it
-            chrome = true
             app.feed.openTab.value = null
         }
     }
@@ -257,72 +254,27 @@ fun HomeScreen() {
     // Snackbars float above the floating nav while the shell is showing (and it's in this pane).
     LiftSnackbars(navHere)
 
-    // Hide the nav while scrolling down, reveal on
-    // scrolling up or reaching the top — any tab's main list. Mirrors
-    // Flutter's UserScrollNotification handling: decide when the user's
-    // drag direction changes and when scrolling settles (a fling landing);
-    // near the top (≤ 4px) or overscrolling, always show.
-    // It turns once the finger has gone 48dp one way, as the floating buttons do (#191,
-    // #177), not on the first nudge: the two move together.
-    val turnAfter = with(LocalDensity.current) { 48.dp.toPx() }
-    val scrollConnection = remember(turnAfter) {
+    // The nav pill stays pinned; this only tracks how far each tab's list is from its top,
+    // so whether Back leaves the app follows it (#230).
+    val scrollConnection = remember {
         object : NestedScrollConnection {
-            // How far each tab's list is from its top, tracked from the
-            // scroll deltas (lists start at the top; null = unknown). Snapshot state,
-            // so whether Back leaves the app follows it (#230).
+            // Lists start at the top; null = unknown. Snapshot state.
             val fromTop = mutableStateListOf<Float?>(0f, 0f, 0f, 0f, 0f)
-            var direction = 0 // last user direction: -1 down the list, 1 up, 0 idle
-            var travelDir = 0 // the way the finger is going now, and how far it has gone
-            var travel = 0f
 
             fun nearTop() = (fromTop[index] ?: Float.MAX_VALUE) <= 4f
 
-            fun update(dir: Int) {
-                chrome = when {
-                    nearTop() -> true
-                    dir < 0 -> false
-                    dir > 0 -> true
-                    else -> chrome
-                }
-            }
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                    val dir = if (available.y < 0f) -1 else 1
-                    if (dir != travelDir) {
-                        travelDir = dir
-                        travel = 0f
-                    }
-                    travel += kotlin.math.abs(available.y)
-                    if (travel >= turnAfter && dir != direction) {
-                        direction = dir
-                        update(dir)
-                    }
-                }
-                return Offset.Zero
-            }
-
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (available.y > 0f) {
-                    // Overscrolling at the top: keep the chrome shown.
+                    // Overscrolling at the top.
                     fromTop[index] = 0f
-                    chrome = true
                 } else {
                     fromTop[index] = fromTop[index]?.let { (it - consumed.y).coerceAtLeast(0f) }
-                    // A drag that starts at the top is still "near top" when
-                    // its direction is first seen: leaving the top decides (#55).
-                    if (direction != 0) update(direction)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                // The scroll settled (drag released / fling landed).
-                direction = 0
-                travelDir = 0
-                travel = 0f
                 if (available.y > 0f) fromTop[index] = 0f
-                update(0)
                 return Velocity.Zero
             }
         }
@@ -365,10 +317,8 @@ fun HomeScreen() {
             if (!scrollConnection.nearTop() && (index != 0 || app.settings.value.backScrollsToTop)) {
                 if (index == 0) app.feed.frontpageBackSignal.value++ else app.feed.tabReselect(index).value++
                 scrollConnection.fromTop[index] = 0f // that scroll isn't seen by the connection
-                chrome = true
             } else if (index != 0) {
                 index = 0
-                chrome = true
             } else if (app.settings.value.backLeavesApp) {
                 context.findActivity()?.moveTaskToBack(true)
             } else {
@@ -376,11 +326,9 @@ fun HomeScreen() {
             }
         } else if (index != 0) {
             index = 0
-            chrome = true
         } else if (app.settings.value.backScrollsToTop && !(app.settings.value.backLeavesApp && scrollConnection.nearTop())) {
             app.feed.frontpageBackSignal.value++
             scrollConnection.fromTop[index] = 0f // that scroll isn't seen by the connection
-            chrome = true
         } else if (app.settings.value.backLeavesApp) {
             // Like the system's own back on a launcher activity: to the background, state kept.
             context.findActivity()?.moveTaskToBack(true)
@@ -396,17 +344,6 @@ fun HomeScreen() {
         allTabs = true
     }
 
-    // Hide while scrolling down; once hidden it glides back after a couple of seconds without
-    // a touch (the post detail's idle rule), and the next touch sends it away again.
-    val navVisible = navShownOrIdleReveal(chrome, blocked = drawer.targetValue == DrawerValue.Open, dock = dock)
-    val navOffset by animateFloatAsState(
-        if (navVisible) 0f else 1.4f,
-        tween(220, easing = FastOutSlowInEasing),
-        label = "nav",
-    )
-    // For the tabs' floating buttons (LocalNavHidden): past 1 the nav only clears its shadow.
-    val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
-
     fun selectTab(i: Int) {
         // Tapping Explore while it's already the tab opens search, keyboard up
         // (so a double-tap from another tab does too).
@@ -420,13 +357,12 @@ fun HomeScreen() {
             scrollConnection.fromTop[i] = 0f // that scroll isn't seen by the connection
         } else {
             index = i
-            chrome = true // always reveal chrome when switching tabs
         }
     }
 
     SideBarDrawer(drawer, sideBar, selected = index, current = null, unread = unread, onTab = ::selectTab) {
-    // The tabs' floating buttons follow the nav down as it hides (aboveFloatingNav).
-    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { navHere }) {
+    // The pill is pinned: its buttons just lift above it (aboveFloatingNav).
+    CompositionLocalProvider(LocalFloatingNav provides navHere) {
     Box(Modifier.fillMaxSize().background(pageFill(MaterialTheme.colorScheme.surface))) {
         KeepAliveTabs(
             selected = index,
@@ -458,7 +394,6 @@ fun HomeScreen() {
                     inboxInProfile = settings.inboxInProfile,
                     showLabels = settings.navLabels,
                     outline = settings.navOutline,
-                    hideOffset = { navOffset },
                     onSelected = ::selectTab,
                 ),
             )
@@ -472,9 +407,7 @@ fun HomeScreen() {
             inboxInProfile = settings.inboxInProfile,
             showLabels = settings.navLabels,
             outline = settings.navOutline,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = size.height * navOffset },
+            modifier = Modifier.align(Alignment.BottomCenter),
             onSelected = ::selectTab,
         )
         }
@@ -508,13 +441,12 @@ private fun LiftSnackbars(on: Boolean) {
 /**
  * The home shell's floating nav (and the fade behind it) on a page pushed over the shell,
  * a subreddit: the feed is still where you are, so Posts is marked, and any tab goes back
- * to the shell on that tab. It hides while scrolling down and comes back on the way up or
- * at the top ([shown]), as on Home. Nothing with Settings › Navigation on the side bar only.
- * Provides [LocalNavHidden] to [content], so floating buttons there can sit above it
- * ([aboveFloatingNav]).
+ * to the shell on that tab. The pill is pinned here too. Nothing with Settings › Navigation
+ * on the side bar only. Provides [LocalFloatingNav] to [content], so floating buttons there
+ * can sit above it ([aboveFloatingNav]).
  */
 @Composable
-fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
+fun FloatingNavOver(content: @Composable () -> Unit) {
     val nav = LocalNavigator.current
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val bottomBar = settings.navStyle != 1
@@ -522,11 +454,8 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
     val dock = LocalNavDock.current?.takeIf { bottomBar }
     val navHere = bottomBar && (dock == null || !dock.external)
     LiftSnackbars(navHere)
-    // As on Home: hidden by scrolling down, back after a couple of seconds untouched.
-    val navVisible = navShownOrIdleReveal(shown, dock = dock)
-    val navOffset by animateFloatAsState(if (navVisible) 0f else 1.4f, tween(220, easing = FastOutSlowInEasing), label = "nav")
-    val navHidden = remember { { navOffset.coerceIn(0f, 1f) } }
-    CompositionLocalProvider(LocalNavHidden provides navHidden.takeIf { navHere }) {
+    // The pill is pinned here too; its buttons just lift above it.
+    CompositionLocalProvider(LocalFloatingNav provides navHere) {
         Box(Modifier.fillMaxSize()) {
             content()
             if (bottomBar) {
@@ -543,7 +472,6 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
                             inboxInProfile = settings.inboxInProfile,
                             showLabels = settings.navLabels,
                             outline = settings.navOutline,
-                            hideOffset = { navOffset },
                             onSelected = nav::openTabFromSideBar,
                         ),
                     )
@@ -556,7 +484,7 @@ fun FloatingNavOver(shown: Boolean, content: @Composable () -> Unit) {
                         inboxInProfile = settings.inboxInProfile,
                         showLabels = settings.navLabels,
                         outline = settings.navOutline,
-                        modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = size.height * navOffset },
+                        modifier = Modifier.align(Alignment.BottomCenter),
                         onSelected = nav::openTabFromSideBar,
                     )
                 }

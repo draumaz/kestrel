@@ -73,13 +73,9 @@ fun SideBarEdge(modifier: Modifier = Modifier, content: @Composable () -> Unit) 
     ) { CompositionLocalProvider(LocalEdgeDrag provides edgeDrag, content = content) }
 }
 
-/**
- * How far the home shell's floating nav has slid away, 0 (shown) to 1 (gone), as it
- * animates; null where there is no floating nav (Settings › Navigation: side bar only,
- * or outside the shell). A lambda, so it's read where it's drawn (graphicsLayer), not
- * in composition.
- */
-val LocalNavHidden = staticCompositionLocalOf<(() -> Float)?> { null }
+/** Whether a floating nav pill is drawn over this area (Settings › Navigation: side bar only,
+ * or outside the shell, turns it off); the area's floating buttons lift above the pill. */
+val LocalFloatingNav = compositionLocalOf { false }
 
 /**
  * Whether this home tab is the one showing (true outside the tabs). Every tab stays
@@ -92,15 +88,15 @@ val LocalTabShown = compositionLocalOf { true }
 private val FloatingNavHeight = 84.dp
 
 /**
- * A tab's floating button over the floating nav: 12dp above the pill, sliding down
- * into the nav's place as it hides. On top of the button's usual 16dp above the system
- * bar (a Scaffold's, or the caller's own padding), so nothing where there is no nav.
+ * A tab's floating button over the floating nav: 12dp above the pill (which is pinned,
+ * never hiding). On top of the button's usual 16dp above the system bar (a Scaffold's,
+ * or the caller's own padding), so nothing where there is no nav.
  */
 @Composable
 fun Modifier.aboveFloatingNav(): Modifier {
-    val navHidden = LocalNavHidden.current ?: return this
+    if (!LocalFloatingNav.current) return this
     val lift = FloatingNavHeight + 12.dp - 16.dp
-    return graphicsLayer { translationY = lift.toPx() * navHidden() }.padding(bottom = lift)
+    return padding(bottom = lift)
 }
 
 /**

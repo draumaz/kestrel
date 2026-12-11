@@ -112,6 +112,8 @@ import xyz.draumaz.kestrel.core.Analytics
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.PathEasing
@@ -164,9 +166,9 @@ import xyz.draumaz.kestrel.ui.LocalInEndPane
 import xyz.draumaz.kestrel.ui.LocalPaneSplit
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
-import xyz.draumaz.kestrel.feature.home.LocalNavHidden
 import xyz.draumaz.kestrel.ui.LocalOpenThread
 import xyz.draumaz.kestrel.ui.PaneSplit
+import xyz.draumaz.kestrel.feature.home.LocalFloatingNav
 import xyz.draumaz.kestrel.ui.SplitPaneHandle
 import xyz.draumaz.kestrel.ui.SplitRatioState
 import xyz.draumaz.kestrel.ui.rememberPaneSplit
@@ -419,7 +421,28 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     // Two panes on tablets and across a foldable's fold or the Surface Duo's hinge: the app in
     // the start pane, threads in the end pane beside it. Signed out, one pane.
     val splitRatio = rememberSplitRatioState(hasThread = hasThread)
+    // Long-pressing the split handle swaps which side the app and the threads sit on. The panes
+    // slide across each other to their new side: the slide snaps to the far side's offset and
+    // springs home, read only in the draw phase.
+    var panesSwapped by remember { mutableStateOf(false) }
+    val swapSlide = remember { Animatable(0f) }
+    var swapFirst by remember { mutableStateOf(true) }
+    LaunchedEffect(panesSwapped) {
+        if (swapFirst) {
+            swapFirst = false
+            return@LaunchedEffect
+        }
+        swapSlide.snapTo(1f)
+        // Kinetic swap: launched with velocity toward the target so it snaps off under the
+        // finger, and underdamped so it arrives carrying speed and settles with a small bounce.
+        swapSlide.animateTo(
+            0f,
+            spring(dampingRatio = 0.8f, stiffness = 300f, visibilityThreshold = 0.0005f),
+            initialVelocity = -2.5f,
+        )
+    }
     val split = rememberPaneSplit(splitRatio.ratio).takeIf { showHome }
+        ?.let { if (panesSwapped && !it.stacked) it.copy(swapped = true) else it }
     val unfold = rememberUnfold(split)
     // Auto-glide the resizable split to 40/60 on every post tap (the thread reads best wide, the
     // feed keeps browsing narrow), and back to 60/40 when no threads are open. A hand-dragged
@@ -491,11 +514,6 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
     if (pillState != null) lastPill = pillState
     val showPill = onNavPage && pillState != null
 
-    // The pill hides with the feed in every posture, laptop included; its hide progress as a
-    // stable lambda for the thread pane's floating buttons to follow down (LocalNavHidden).
-    val anchoredPill by rememberUpdatedState(pillState ?: lastPill)
-    val anchoredHidden: () -> Float = remember { { anchoredPill?.hideOffset()?.coerceIn(0f, 1f) ?: 0f } }
-
     // Screen stats: the kind of screen shown ("Subreddit", "Post"), never what's on it.
     DisposableEffect(controller) {
         val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, dest, _ ->
@@ -518,16 +536,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
         // A Surface (not a plain background) so content colour = onSurface everywhere.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Box(
-                Modifier.fillMaxSize().pointerInput(navDock) {
-                    // Every touch anywhere in the window counts as an interaction for the
-                    // pill's idle re-reveal (navShownOrIdleReveal); seen first, never consumed.
-                    awaitEachGesture {
-                        while (true) {
-                            awaitPointerEvent(PointerEventPass.Initial)
-                            navDock.lastInteraction = android.os.SystemClock.uptimeMillis()
-                        }
-                    }
-                },
+                Modifier.fillMaxSize(),
             ) {
             // In seamless resizable two-pane, the nav pill sits outside the clipped start pane
             // (so it is never clipped during elastic resize overshoot) while still matching
@@ -539,7 +548,16 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
             // Always this one Box, split or not, so spanning never recreates the app's pages.
             Box(
                 (split?.startPane ?: Modifier.fillMaxSize())
-                    .then(if (split != null) Modifier.unfoldStart(unfold) { navigator.threadPaneActive }.paneInsets(split, end = false) else Modifier)
+                    .then(
+                        if (split != null) {
+                            Modifier.unfoldStart(unfold, { navigator.threadPaneActive }, split.swapped)
+                                .paneInsets(split, end = false)
+                                .graphicsLayer {
+                                    translationX = swapSlide.value * (split.end + split.gap).toPx() *
+                                        if (split.swapped) -1f else 1f
+                                }
+                        } else Modifier,
+                    )
                     .notePane(navigator, end = false),
             ) {
                 PaneBack(enabled = !threadTakesBack) { AppNavHost(controller, start) }
@@ -561,9 +579,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                     inboxInProfile = pill.inboxInProfile,
                                     showLabels = pill.showLabels,
                                     outline = pill.outline,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .graphicsLayer { translationY = size.height * pill.hideOffset() },
+                                    modifier = Modifier.align(Alignment.BottomCenter),
                                     onSelected = { pillSelected(it, pill.onSelected) },
                                 )
                             }
@@ -572,11 +588,11 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                 }
             }
             if (split != null) {
-                // The thread's floating buttons rise above the docked nav in laptop posture (aboveFloatingNav).
                 val dockedPill = if (docked != null && showPill) pillState else null
-                CompositionLocalProvider(LocalNavHidden provides if (docked != null && showPill) anchoredHidden else null) {
+                // The thread's floating buttons rise above the docked nav in laptop posture (aboveFloatingNav).
+                CompositionLocalProvider(LocalFloatingNav provides (docked != null && showPill)) {
                     PaneBack(enabled = threadTakesBack) {
-                        ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold) { !navigator.threadPaneActive })
+                        ThreadPane(split, navigator, viewers, detailThreads, Modifier.unfoldEnd(unfold, { !navigator.threadPaneActive }, split.swapped), { swapSlide.value })
                     }
                 }
                 if (docked != null && dockedPill != null) {
@@ -586,8 +602,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                         Box(
                             Modifier
                                 .align(Alignment.BottomCenter)
-                                .notePane(navigator, end = false)
-                                .graphicsLayer { translationY = size.height * dockedPill.hideOffset() },
+                                .notePane(navigator, end = false),
                         ) {
                             FloatingNav(
                                 selected = dockedPill.selected,
@@ -601,10 +616,15 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                         }
                     }
                 }
-                if (split.resizable) {
+                if (!split.stacked) {
+                    // Resizable splits drag to resize; a hinge-pinned one can't move, so its
+                    // handle only swaps the panes on long-press.
                     SplitPaneHandle(
                         split = split,
                         state = splitRatio,
+                        swapOnly = !split.resizable,
+                        onSwap = { panesSwapped = !panesSwapped },
+                        swapSlide = { swapSlide.value },
                         modifier = Modifier.align(Alignment.CenterStart),
                     )
                 }
@@ -631,9 +651,7 @@ private fun AppRoot(pendingLink: MutableStateFlow<Uri?>) {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .wrapContentWidth(unbounded = fixedInTwoPane)
-                                    .notePane(navigator, end = false)
-                                    // Hides with the feed in every posture, two-pane included.
-                                    .graphicsLayer { translationY = size.height * pill.hideOffset() },
+                                    .notePane(navigator, end = false),
                                 onSelected = { pillSelected(it, pill.onSelected) },
                             )
                         }
@@ -719,6 +737,7 @@ private fun ThreadPane(
     viewers: ViewerStack,
     threads: SnapshotStateList<Route.Post>,
     modifier: Modifier,
+    swapSlide: () -> Float = { 0f },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -738,7 +757,11 @@ private fun ThreadPane(
     }
     val navOffsetPx = with(LocalDensity.current) { NAV_OFFSET.roundToPx() }
     CompositionLocalProvider(LocalNavigator provides navigator, LocalInEndPane provides true) {
-        Box(split.endPane.then(modifier).paneInsets(split, end = true).notePane(main, end = true)) {
+        Box(
+            split.endPane.then(modifier).paneInsets(split, end = true)
+                .graphicsLayer { translationX = swapSlide() * (split.start + split.gap).toPx() * if (split.swapped) 1f else -1f }
+                .notePane(main, end = true),
+        ) {
             NavHost(
                 navController = controller,
                 startDestination = Route.NoThread,

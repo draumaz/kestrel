@@ -104,7 +104,11 @@ private fun DialogOnOneScreen() {
         val window = view.dialogWindow()
         if (window != null) {
             val total = split.start + split.gap + split.end
-            val paneCentre = if (inEnd) split.endOffset + split.end / 2 else split.start / 2
+            val paneCentre = if (split.swapped) {
+                if (inEnd) split.end / 2 else total - split.start / 2
+            } else {
+                if (inEnd) split.endOffset + split.end / 2 else split.start / 2
+            }
             val shift = with(density) { (paneCentre - total / 2).roundToPx() }
             window.attributes = window.attributes.apply {
                 if (split.stacked) y = shift else x = shift

@@ -33,7 +33,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -79,6 +81,9 @@ import kotlin.math.roundToInt
  * across a vertical one (the Surface Duo's two screens, a book-style foldable), stacked across a
  * horizontal one (the Duo on its side, a foldable half-open on a table). A wide enough tablet
  * gets a fixed-width start pane and gives the rest to the thread.
+ *
+ * Long-pressing the split handle swaps the panes ([PaneSplit.swapped]): the app moves to the
+ * far side and the threads to the near one, each keeping its own size.
  */
 
 /**
@@ -94,17 +99,36 @@ data class PaneSplit(
     val stacked: Boolean = false,
     val hinge: Boolean = false,
     val resizable: Boolean = false,
+    val swapped: Boolean = false,
 ) {
     /** Where the end pane begins, from the window's start (or top) edge. */
     val endOffset: Dp get() = start + gap
 
-    /** Sizes something to the start pane alone (at the window's start or top). */
+    /** Sizes something to the start pane alone (at the window's start or top, or the far side when [swapped]). */
     val startPane: Modifier
-        get() = if (stacked) Modifier.fillMaxWidth().height(start) else Modifier.fillMaxHeight().width(start)
+        get() = when {
+            stacked -> Modifier.fillMaxWidth().height(start)
+            // Outermost, so it sees the whole window's width: inside width(start) it would be
+            // told the pane is already as wide as its own slot and never move it across.
+            swapped -> Modifier.placeAtEnd().fillMaxHeight().width(start)
+            else -> Modifier.fillMaxHeight().width(start)
+        }
 
-    /** Places and sizes something over the end pane alone. */
+    /** Places and sizes something over the end pane alone (on the far side when [swapped]). */
     val endPane: Modifier
-        get() = if (stacked) Modifier.padding(top = endOffset).fillMaxSize() else Modifier.padding(start = endOffset).fillMaxSize()
+        get() = when {
+            stacked -> Modifier.padding(top = endOffset).fillMaxSize()
+            swapped -> Modifier.padding(end = endOffset).fillMaxSize()
+            else -> Modifier.padding(start = endOffset).fillMaxSize()
+        }
+}
+
+/** Places a sized child at the window's trailing edge: the start pane of a swapped split. */
+private fun Modifier.placeAtEnd(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.place(constraints.maxWidth - placeable.width, 0)
+    }
 }
 
 /** The current split, or null for the single-pane phone layout. */
@@ -287,6 +311,12 @@ fun SplitPaneHandle(
     split: PaneSplit,
     state: SplitRatioState,
     modifier: Modifier = Modifier,
+    /** A hinge-pinned split can't resize: the handle only swaps the panes on long-press. */
+    swapOnly: Boolean = false,
+    /** Called on long-press: swaps which side the app and the threads sit on. */
+    onSwap: (() -> Unit)? = null,
+    /** The swap slide's progress (1 = just swapped, 0 = settled), so the handle glides with the panes. */
+    swapSlide: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -312,15 +342,22 @@ fun SplitPaneHandle(
         label = "splitHandleColor",
     )
     val pct = (state.ratio * 100).roundToInt()
+    // The handle sits in the middle of the gap between the panes. A swapped resizable split
+    // mirrors the panes, so the gap — and the handle with it — moves to the far side; over a
+    // physical hinge the gap never moves, and the handle stays on the hinge.
+    val gapX = if (split.swapped && !split.hinge) split.end + split.gap / 2 else split.start + split.gap / 2
+    val prevGapX = if (!split.swapped && !split.hinge) split.end + split.gap / 2 else split.start + split.gap / 2
     Box(
         modifier = modifier
-            .offset(x = split.start + split.gap / 2 - 24.dp)
+            .offset(x = gapX - 24.dp)
+            .graphicsLayer { translationX = swapSlide() * (prevGapX - gapX).toPx() }
             .size(48.dp, 64.dp)
             .semantics {
                 contentDescription = "Adjust split ratio"
                 stateDescription = "$pct% list, ${100 - pct}% thread"
                 progressBarRangeInfo = ProgressBarRangeInfo(state.ratio, SplitRatioState.SplitRatioMin..SplitRatioState.SplitRatioMax)
                 setProgress { state.setAndPersist(it); true }
+                if (onSwap != null) onClick(label = "Swap panes") { onSwap(); true }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -338,20 +375,37 @@ fun SplitPaneHandle(
             .draggable(
                 orientation = Orientation.Horizontal,
                 reverseDirection = rtl,
+                enabled = !swapOnly,
                 state = rememberDraggableState { delta ->
-                    if (usablePx > 0f && state.dragBy(delta / usablePx)) Haptics.tap(view)
+                    // Swapped, the panes are mirrored: the boundary still follows the finger,
+                    // which feeds the split the opposite ratio change.
+                    val drag = if (split.swapped) -delta else delta
+                    if (usablePx > 0f && state.dragBy(drag / usablePx)) Haptics.tap(view)
                 },
                 onDragStarted = {
                     flingJob?.cancel()
                     state.startDrag()
                 },
                 onDragStopped = { velocity ->
-                    val ratioVelocity = if (usablePx > 0f) (if (rtl) -velocity else velocity) / usablePx else 0f
+                    val signed = if (rtl) -velocity else velocity
+                    val ratioVelocity = if (usablePx > 0f) (if (split.swapped) -signed else signed) / usablePx else 0f
                     flingJob?.cancel()
                     flingJob = scope.launch {
                         state.flingAndSettle(ratioVelocity) { Haptics.tap(view) }
                     }
                 },
+            )
+            .then(
+                // Long-press (held without moving) swaps the panes; a drag still resizes, and
+                // moving past the slop cancels the long-press.
+                if (onSwap != null) Modifier.pointerInput(onSwap) {
+                    detectTapGestures(
+                        onLongPress = {
+                            Haptics.tap(view)
+                            onSwap()
+                        },
+                    )
+                } else Modifier,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -491,25 +545,26 @@ fun rememberUnfold(split: PaneSplit?): () -> Float {
  * half of a 2784×1800 window that no longer paints its backgrounds, cards and text every frame.
  */
 
-/** The start pane, hinged on its trailing edge: tips back a little. [cached]: not in use. */
-fun Modifier.unfoldStart(unfold: () -> Float, cached: () -> Boolean): Modifier = graphicsLayer {
+/** The start pane, hinged on its edge at the fold: tips back a little. [cached]: not in use. */
+fun Modifier.unfoldStart(unfold: () -> Float, cached: () -> Boolean, swapped: Boolean = false): Modifier = graphicsLayer {
     compositingStrategy = if (cached()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     val p = unfold()
     if (p != 1f) {
-        rotationY = -(1f - p) * 28f
-        transformOrigin = TransformOrigin(1f, 0.5f)
+        // Swapped, the pane sits on the far side: the fold is at its leading edge instead.
+        rotationY = if (swapped) (1f - p) * 28f else -(1f - p) * 28f
+        transformOrigin = if (swapped) TransformOrigin(0f, 0.5f) else TransformOrigin(1f, 0.5f)
         cameraDistance = 30f * density
         alpha = (0.35f + p).coerceIn(0f, 1f)
     }
 }
 
-/** The end pane, hinged on its leading edge: swings in from edge-on. [cached]: not in use. */
-fun Modifier.unfoldEnd(unfold: () -> Float, cached: () -> Boolean): Modifier = graphicsLayer {
+/** The end pane, hinged on its edge at the fold: swings in from edge-on. [cached]: not in use. */
+fun Modifier.unfoldEnd(unfold: () -> Float, cached: () -> Boolean, swapped: Boolean = false): Modifier = graphicsLayer {
     compositingStrategy = if (cached()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     val p = unfold()
     if (p != 1f) {
-        rotationY = (1f - p) * 92f
-        transformOrigin = TransformOrigin(0f, 0.5f)
+        rotationY = if (swapped) -(1f - p) * 92f else (1f - p) * 92f
+        transformOrigin = if (swapped) TransformOrigin(1f, 0.5f) else TransformOrigin(0f, 0.5f)
         cameraDistance = 30f * density
         alpha = (p * 2.5f).coerceIn(0f, 1f)
     }
@@ -526,7 +581,12 @@ fun Modifier.clearOfHinge(): Modifier {
     val split = LocalPaneSplit.current?.takeIf { it.hinge } ?: return this
     val inEnd = LocalInEndPane.current
     val total = split.start + split.gap + split.end
-    val paneCentre = if (inEnd) split.endOffset + split.end / 2 else split.start / 2
+    val paneCentre = if (split.swapped) {
+        // Mirrored: the end pane is on the near side, the start pane on the far one.
+        if (inEnd) split.end / 2 else total - split.start / 2
+    } else {
+        if (inEnd) split.endOffset + split.end / 2 else split.start / 2
+    }
     val shift = paneCentre - total / 2
     return if (split.stacked) this.offset(y = shift) else this.offset(x = shift)
 }
@@ -562,7 +622,6 @@ data class NavPillState(
     val inboxInProfile: Boolean,
     val showLabels: Boolean,
     val outline: Boolean,
-    val hideOffset: () -> Float,
     val onSelected: (Int) -> Unit,
 )
 
@@ -577,13 +636,6 @@ class NavDock {
 
     /** True when the pill lives on the bottom screen (laptop posture), not in the main pane. */
     var external by mutableStateOf(false)
-
-    /**
-     * Uptime millis of the last touch anywhere in the app's window, stamped by
-     * KestrelActivity's root pointer observer: [navShownOrIdleReveal] waits this out before
-     * gliding a hidden pill back.
-     */
-    var lastInteraction by mutableLongStateOf(0L)
 
     /** The active nav pill state (topmost registered page), or null when none. */
     val state: NavPillState? get() = entries.lastOrNull()?.second
@@ -600,29 +652,3 @@ class NavDock {
 
 /** The app's anchored [NavDock], hosted outside the NavHost by KestrelActivity. */
 val LocalNavDock = staticCompositionLocalOf<NavDock?> { null }
-
-/**
- * Whether the nav pill is showing: [shown] (and not [blocked], e.g. the side bar open), or —
- * once that has gone false and no finger has touched the screen for a couple of seconds —
- * true again while you read (the post detail's idle rule). The next touch cancels the reveal
- * and the wait starts over; the stamp is read only inside the effect, so touches never
- * recompose the caller.
- */
-@Composable
-fun navShownOrIdleReveal(shown: Boolean, blocked: Boolean = false, dock: NavDock?): Boolean {
-    val base = shown && !blocked
-    var revealed by remember { mutableStateOf(false) }
-    LaunchedEffect(base, blocked, dock) {
-        if (base || blocked) return@LaunchedEffect
-        var wait: Job? = null
-        snapshotFlow { dock?.lastInteraction }.collect {
-            revealed = false
-            wait?.cancel()
-            wait = launch { delay(NAV_IDLE_REVEAL_MS); revealed = true }
-        }
-    }
-    return base || (!blocked && revealed)
-}
-
-/** How long the screen must stay untouched before a hidden nav pill glides back. */
-private const val NAV_IDLE_REVEAL_MS = 2_000L

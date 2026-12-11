@@ -1166,11 +1166,6 @@ fun SettingsList(
             Icons.Rounded.KeyboardArrowDown, s.threadJumpNext, ctrl::setThreadJumpNext,
         )
         switch(
-            "Hide thread buttons while scrolling",
-            "They step aside scrolling down a thread, back on the way up or after a couple of seconds untouched",
-            Icons.Rounded.UnfoldLess, s.threadButtonsHideOnScroll, ctrl::setThreadButtonsHideOnScroll,
-        )
-        switch(
             "Reopen threads where you left off",
             "A thread you read before opens at the comment you were on, with Top to go back up",
             Icons.Rounded.History, s.resumeThreads, ctrl::setResumeThreads,

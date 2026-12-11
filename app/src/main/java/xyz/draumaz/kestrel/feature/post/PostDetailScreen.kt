@@ -82,7 +82,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.LocalPaneSplit
-import xyz.draumaz.kestrel.ui.navShownOrIdleReveal
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.settings.ThreadFab
@@ -500,12 +499,6 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     }
 
     val fab = rememberFabScroll()
-    // Settings › Hide thread buttons while scrolling (#210): the nav pill's rules — the comment
-    // nav row and the comment button step aside once the finger has scrolled down 48dp, come
-    // back on the way up or after a couple of seconds untouched, and the next touch hides them
-    // again. A jump button's own scroll doesn't count.
-    val hideButtons =
-        settings.threadButtonsHideOnScroll && !navShownOrIdleReveal(fab.expanded, dock = LocalNavDock.current)
     // The community above the post's title moves up into the bar as the page scrolls (#348):
     // the bar has no name of its own at rest, so it isn't shown twice side by side.
     val liftDistance = with(LocalDensity.current) { (if (settings.postDisplay.isCalm) 50.dp else 34.dp).toPx() }
@@ -561,12 +554,8 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 // Above the floating nav when docked in laptop posture; in side-by-side two-pane,
                 // add 8dp bottom padding so the 56dp FAB centers at 52dp, matching the 64dp nav pill (+20dp).
                 val alignWithPill = LocalPaneSplit.current?.let { !it.stacked } == true
-                AnimatedVisibility(
-                    visible = !hideButtons,
-                    modifier = Modifier.aboveFloatingNav().padding(bottom = if (alignWithPill) 8.dp else 0.dp),
-                    enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeIn(tween(180)),
-                    exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it + it / 2 } + fadeOut(tween(160)),
-                ) { ThreadToolbar(
+                // Pinned: the comment nav row and the comment button never step aside.
+                Box(Modifier.aboveFloatingNav().padding(bottom = if (alignWithPill) 8.dp else 0.dp)) { ThreadToolbar(
                     newCount = newCount,
                     hasOp = hasOp,
                     hasMine = hasMine,
