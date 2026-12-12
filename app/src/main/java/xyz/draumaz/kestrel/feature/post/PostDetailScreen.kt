@@ -85,7 +85,6 @@ import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import xyz.draumaz.kestrel.ui.LocalNavDock
-import xyz.draumaz.kestrel.ui.LocalPaneSplit
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.settings.ThreadFab
@@ -129,7 +128,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import xyz.draumaz.kestrel.feature.home.aboveFloatingNav
+import xyz.draumaz.kestrel.feature.home.levelWithFloatingNav
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -557,11 +556,11 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 val hasMine = remember(flat, username, settings.threadJumpMine) {
                     settings.threadJumpMine && username.isNotEmpty() && flat.any { !it.isMore && it.author == username }
                 }
-                // Above the floating nav when docked in laptop posture; in side-by-side two-pane,
-                // add 8dp bottom padding so the 56dp FAB centers at 52dp, matching the 64dp nav pill (+20dp).
-                val alignWithPill = LocalPaneSplit.current?.let { !it.stacked } == true
+                // Level with the floating nav's pill: the same 64dp body, its bottom edge the same
+                // 20dp above the system bar, so the two bars line up across a pane split; docked
+                // under it (laptop posture), 12dp above the pill's top instead.
                 // Pinned: the comment nav row and the comment button never step aside.
-                Box(Modifier.aboveFloatingNav().padding(bottom = if (alignWithPill) 8.dp else 0.dp)) { ThreadToolbar(
+                Box(Modifier.levelWithFloatingNav()) { ThreadToolbar(
                     newCount = newCount,
                     hasOp = hasOp,
                     hasMine = hasMine,
@@ -1215,7 +1214,9 @@ private fun OwnPostMenu(post: Post, vm: CommentsViewModel, nav: AppNavigator, bu
  * Two levels, like WhatsApp's (#72): a row for moving through the thread,
  * [↑ N new ↓] [OP] [your comment] [summarize] [ask] [● next/prev top-level], with the
  * scroll-to-top button under it when Settings has it. Writing comments moved up to the
- * bar's + beside the search (#90's).
+ * bar's + beside the search (#90's). The row is the floating nav pill's twin — 64dp tall,
+ * its bottom edge 20dp above the system bar (levelWithFloatingNav) — so the two line up
+ * across a pane split; keep the two in step.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1292,7 +1293,8 @@ private fun ThreadToolbar(
         // The nav pill's thin outline (#29), cloned so both floating bars read alike.
         border = if (outline) BorderStroke(1.dp, cs.outlineVariant) else null,
     ) {
-        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 8dp round the 48dp buttons: the nav pill's own 64dp body and 8dp inset, so the two read alike.
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (hasOp) btn(Icons.Rounded.RecordVoiceOver, "OP's comments (long-press for previous)", onLongClick = onPrevOp, onClick = onOp)
             if (hasMine) btn(Icons.Rounded.Person, "Your comments (long-press for previous)", onLongClick = onPrevMine, onClick = onMine)
             onSummarize?.let { btn(Icons.Rounded.AutoAwesome, "Summarize thread", onClick = it) }

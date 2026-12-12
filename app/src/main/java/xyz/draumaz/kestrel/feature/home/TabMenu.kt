@@ -87,6 +87,12 @@ val LocalTabShown = compositionLocalOf { true }
 /** The floating nav over the system bar: its 64dp pill and 20dp margin. */
 private val FloatingNavHeight = 84.dp
 
+/** The nav pill's margin over the system bar. */
+private val FloatingNavMargin = 20.dp
+
+/** Material 3's Scaffold leaves a floating button its FabSpacing, 16dp, above the system bar. */
+private val FabSpacing = 16.dp
+
 /**
  * A tab's floating button over the floating nav: 12dp above the pill (which is pinned,
  * never hiding). On top of the button's usual 16dp above the system bar (a Scaffold's,
@@ -95,9 +101,21 @@ private val FloatingNavHeight = 84.dp
 @Composable
 fun Modifier.aboveFloatingNav(): Modifier {
     if (!LocalFloatingNav.current) return this
-    val lift = FloatingNavHeight + 12.dp - 16.dp
+    val lift = FloatingNavHeight + 12.dp - FabSpacing
     return padding(bottom = lift)
 }
+
+/**
+ * A thread's floating row in a Scaffold's FAB slot, level with the floating nav's pill: the
+ * pill's own bottom edge, 20dp above the system bar, so across a pane split the two bars line
+ * up; with the pill docked under it (laptop posture), 12dp above the pill's top instead. The
+ * Scaffold already leaves its 16dp (FabSpacing), so only the rest is added here.
+ */
+@Composable
+fun Modifier.levelWithFloatingNav(): Modifier =
+    padding(
+        bottom = if (LocalFloatingNav.current) FloatingNavHeight + 12.dp - FabSpacing else FloatingNavMargin - FabSpacing,
+    )
 
 /**
  * The ☰ at the start of a tab's top bar, when the side bar is on. Every tab
