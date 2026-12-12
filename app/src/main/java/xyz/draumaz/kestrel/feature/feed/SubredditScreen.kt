@@ -53,6 +53,7 @@ import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import xyz.draumaz.kestrel.settings.HeaderHeight
+import xyz.draumaz.kestrel.settings.HomeFab
 import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.nav.searchMorphSource
 import xyz.draumaz.kestrel.nav.searchMorphSourceText
@@ -263,8 +264,10 @@ fun SubredditScreen(name: String) {
     FloatingNavOver {
     Scaffold(
         floatingActionButton = {
+            val fabKind = settings.subredditFab ?: settings.homeFab
             FeedFab(
-                settings.subredditFab ?: settings.homeFab,
+                // The bar's + beside the search does it now: not two of them.
+                if (fabKind == HomeFab.NEW_POST) HomeFab.OFF else fabKind,
                 fab.expanded,
                 settings.fabHideOnScroll,
                 onNewPost = { nav.push(Route.Submit(name)) },
@@ -340,13 +343,17 @@ fun SubredditScreen(name: String) {
                         onClick = { nav.push(Route.Search(subreddit = name)) },
                         pillModifier = Modifier.searchMorphSource(),
                         textModifier = Modifier.searchMorphSourceText(),
-                        actions = { IconButton(onClick = openMenu) { Icon(Icons.Rounded.MoreHoriz, "More") } },
+                        actions = {
+                            IconButton(onClick = { nav.push(Route.Submit(name)) }) { Icon(Icons.Rounded.Add, "New post") }
+                            IconButton(onClick = openMenu) { Icon(Icons.Rounded.MoreHoriz, "More") }
+                        },
                     )
                 } else BloomTopBar(
                     subredditName(name),
-                    // Search, and the rest in the ⋯ menu: a row of five cropped the name (#112).
+                    // Search, New post, and the rest in the ⋯ menu: a row of five cropped the name (#112).
                     actions = {
                         IconButton(onClick = { nav.push(Route.Search(subreddit = name)) }, Modifier.searchMorphSource()) { Icon(SearchIcon, "Search") }
+                        IconButton(onClick = { nav.push(Route.Submit(name)) }) { Icon(Icons.Rounded.Add, "New post") }
                         IconButton(onClick = openMenu) { Icon(Icons.Rounded.MoreHoriz, "More") }
                     },
                 )
@@ -423,9 +430,10 @@ private fun BannerTitleBar(
             }
         },
     ) {
-        // Search and ⋯ share one pill, spaced as on Posts (#282).
+        // Search, New post and ⋯ share one pill, spaced as on Posts (#282).
         // What the search page's field grows out of (#285).
         IconButton(onClick = onSearch, Modifier.searchMorphSource()) { Icon(SearchIcon, "Search") }
+        IconButton(onClick = { nav.push(Route.Submit(name)) }) { Icon(Icons.Rounded.Add, "New post") }
         IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreHoriz, "More") }
     }
 }

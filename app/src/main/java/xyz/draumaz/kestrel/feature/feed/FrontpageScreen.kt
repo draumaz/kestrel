@@ -3,6 +3,7 @@ package xyz.draumaz.kestrel.feature.feed
 import xyz.draumaz.kestrel.ui.SearchIcon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
+import xyz.draumaz.kestrel.settings.HomeFab
 import kotlinx.coroutines.launch
 
 /**
@@ -40,12 +42,15 @@ fun FrontpageScreen() {
                 "Frontpage",
                 actions = {
                     IconButton(onClick = { nav.push(Route.Search()) }) { Icon(SearchIcon, "Search") }
+                    // The floating New post button's replacement, beside the search (#90's).
+                    IconButton(onClick = { nav.push(Route.Submit()) }) { Icon(Icons.Rounded.Add, "New post") }
                 },
             )
         },
         floatingActionButton = {
             FeedFab(
-                settings.homeFab,
+                // A bar's own + beside the search does it now: not two of them.
+                if (settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
                 fab.expanded,
                 settings.fabHideOnScroll,
                 onNewPost = { nav.push(Route.Submit()) },

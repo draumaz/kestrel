@@ -77,6 +77,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.FilledIconButton
@@ -266,6 +267,8 @@ internal fun FrontpageTab(selected: Boolean) {
                 onTitleClick = pickFeed,
             ) {
                 IconButton(onClick = { nav.push(Route.Search()) }, modifier = searchSource) { Icon(SearchIcon, "Search") }
+                // The floating New post button's replacement, beside the search (#90's).
+                AddPostButton { nav.push(Route.Submit(subreddit = fav?.takeIf { !it.multi }?.name)) }
                 IconButton(onClick = { showFloatingToolbar(nav, username, { openMediaBrowser(nav, feedKey, listState) }) }) {
                     Icon(Icons.Rounded.MoreHoriz, "Toolbar")
                 }
@@ -274,8 +277,8 @@ internal fun FrontpageTab(selected: Boolean) {
             HidingTopBar(bar, Modifier.statusBarsPadding(), fade = !settings.floatingChips) { actionRow() }
         }
         FeedFab(
-            // The Full bar's own New post button already does it: not two of them.
-            if (!expandable && settings.fullBarNewPost && settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
+            // A bar's own + beside the search does it now, in every bar mode: not two of them.
+            if (settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
             fab.expanded,
             settings.fabHideOnScroll,
             // In a favorite community, a new post goes there.
@@ -300,6 +303,12 @@ private fun NewPostButton(onClick: () -> Unit) {
         onClick = onClick,
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
     ) { Icon(Icons.Outlined.PostAdd, "New post", Modifier.size(22.dp)) }
+}
+
+/** A plain + for the bars without the Full bar's filled button: the floating one moved up here. */
+@Composable
+private fun AddPostButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(Icons.Rounded.Add, "New post") }
 }
 
 /**
@@ -334,9 +343,12 @@ internal fun FullTopBar(username: String, searchModifier: Modifier = Modifier, t
         } else {
             SearchPill("Search Reddit", onClick = { nav.push(Route.Search()) }, modifier = Modifier.weight(1f).then(searchModifier), labelModifier = textModifier)
         }
+        Spacer(Modifier.width(4.dp))
         if (settings.fullBarNewPost) {
-            Spacer(Modifier.width(4.dp))
             NewPostButton { nav.push(Route.Submit()) }
+        } else {
+            // Off: the plain + stays, so the bar never loses New post with the floating one gone.
+            AddPostButton { nav.push(Route.Submit()) }
         }
         BarAvatar(username, onAvatar)
     }
@@ -362,6 +374,8 @@ private fun RoundSearchBar(username: String, searchModifier: Modifier, textModif
                 Text("Search Reddit", textModifier, color = cs.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
             }
         }
+        Spacer(Modifier.width(4.dp))
+        AddPostButton { nav.push(Route.Submit()) }
         BarAvatar(username, onAvatar)
     }
 }
