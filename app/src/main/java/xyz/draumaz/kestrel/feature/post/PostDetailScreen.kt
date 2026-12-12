@@ -541,11 +541,9 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 },
             )
         },
-        floatingActionButtonPosition = when (settings.threadFabPosition) {
-            ThreadFabPosition.LEFT -> FabPosition.Start
-            ThreadFabPosition.MIDDLE -> FabPosition.Center
-            ThreadFabPosition.RIGHT -> FabPosition.End
-        },
+        // Centred like the nav pill pinned below it, so the cluster and the write button
+        // stack over the pill instead of hanging off an edge.
+        floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
             if (thread != null) {
                 // Settings › New comments button off (#401): no "X new" stepper.
