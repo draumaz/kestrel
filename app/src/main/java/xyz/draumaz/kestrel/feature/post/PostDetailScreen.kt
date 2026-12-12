@@ -262,6 +262,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import xyz.draumaz.kestrel.feature.media.rememberPauseWhileScrolling
 import xyz.draumaz.kestrel.feature.media.LocalListScrolling
+import xyz.draumaz.kestrel.feature.media.PauseInlineVideoWhileScrolling
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.feature.settings.PickOption
 import xyz.draumaz.kestrel.feature.settings.pickOption
@@ -968,6 +969,8 @@ private fun CommentList(
     val flat = thread.flat
     // Animated images in the thread pause while it scrolls (see rememberPauseWhileScrolling).
     val scrolling = remember(listState) { { listState.isScrollInProgress } }
+    // Its inline clip pauses with the comments list, as the feed's does (InlineVideoPool.setScrolling).
+    PauseInlineVideoWhileScrolling(scrolling)
     val found by app.authorAvatars.icons.collectAsState()
     // Your own picture is known without asking: a reply you just posted has it too (#215).
     val me by app.feed.me.collectAsState()

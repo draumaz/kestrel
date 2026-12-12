@@ -2,6 +2,7 @@ package xyz.draumaz.kestrel.feature.media
 
 import android.graphics.drawable.Animatable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import coil3.asDrawable
 import coil3.compose.AsyncImagePainter
+import kotlinx.coroutines.flow.distinctUntilChanged
+import xyz.draumaz.kestrel.app
 
 /** Whether the list around this content is scrolling right now (animated images pause meanwhile). */
 val LocalListScrolling = staticCompositionLocalOf<() -> Boolean> { { false } }
@@ -35,4 +38,19 @@ fun rememberPauseWhileScrolling(): (AsyncImagePainter.State.Success) -> Unit {
         }
     }
     return remember(resources) { { s -> animated = s.result.image.asDrawable(resources) as? Animatable } }
+}
+
+/**
+ * Pauses the feed's one inline clip while [scrolling] is true, and lets it to the most visible
+ * card when the list stops (see [InlineVideoPool.setScrolling]): handing the player over per
+ * swipe is a decoder and a media item each, all competing with the scroll. Read through a
+ * lambda, so scrolling doesn't recompose anything.
+ */
+@Composable
+fun PauseInlineVideoWhileScrolling(scrolling: () -> Boolean) {
+    val pool = remember { app.media.inlinePlayer }
+    LaunchedEffect(pool, scrolling) {
+        snapshotFlow { scrolling() }.distinctUntilChanged().collect { pool.setScrolling(it) }
+    }
+    DisposableEffect(pool) { onDispose { pool.setScrolling(false) } }
 }

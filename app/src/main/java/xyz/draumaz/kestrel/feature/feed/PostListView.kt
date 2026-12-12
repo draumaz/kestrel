@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import xyz.draumaz.kestrel.ui.RefreshBox
 import xyz.draumaz.kestrel.ui.Loading
 import xyz.draumaz.kestrel.core.timeAgoPhrase
+import xyz.draumaz.kestrel.core.isGifUrl
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.TextButton
@@ -74,6 +75,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import xyz.draumaz.kestrel.ui.ModalBottomSheet
 import xyz.draumaz.kestrel.feature.media.LocalListScrolling
+import xyz.draumaz.kestrel.feature.media.PauseInlineVideoWhileScrolling
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -635,6 +637,10 @@ private fun FeedList(
                 val loader = SingletonImageLoader.get(context)
                 for (p in ps.drop((postIndex + 1).coerceAtLeast(0)).take(8)) {
                     val url = feedImageUrl(p, s) ?: continue
+                    // An animated GIF (a GIF post's preview is the GIF itself) shows as one still
+                    // frame in its card and would be decoded to that: not worth warming an
+                    // animation of tens of megabytes on every scroll step.
+                    if (isGifUrl(url)) continue
                     if (!prefetched.add(url)) continue
                     loader.enqueue(
                         ImageRequest.Builder(context).data(url)
@@ -665,10 +671,14 @@ private fun FeedList(
     // and sit closer together.
     val display by remember { app.settings.state.map { it.postDisplay }.distinctUntilChanged() }.collectAsState(app.settings.value.postDisplay)
     val sideInset = listPadding.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    // The feed's inline clip pauses while this list scrolls and gets its card back once it
+    // stops (see PauseInlineVideoWhileScrolling); read through a lambda, so scrolling doesn't
+    // recompose anything.
+    PauseInlineVideoWhileScrolling { listState.isScrollInProgress }
     // Animated GIFs in cards pause while this list scrolls (see rememberPauseWhileScrolling);
     // read through a lambda, so scrolling doesn't recompose the cards.
     CompositionLocalProvider(LocalFeedSideInset provides sideInset, LocalListScrolling provides { listState.isScrollInProgress }) {
-    LazyColumn(
+        LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
         contentPadding = listPadding,
