@@ -68,6 +68,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Immutable
 import xyz.draumaz.kestrel.ui.pageFill
+import xyz.draumaz.kestrel.ui.GlassDefaults
+import xyz.draumaz.kestrel.ui.GlassSupported
+import xyz.draumaz.kestrel.ui.glass
+import xyz.draumaz.kestrel.ui.glassOr
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import xyz.draumaz.kestrel.state.LocalAuthorIcons
@@ -1263,7 +1267,27 @@ private fun ThreadToolbar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-    if (hasOp || hasMine || onSummarize != null || onAsk != null || hasComments) Surface(color = cs.surfaceContainerHigh, shape = CircleShape, shadowElevation = 3.dp) {
+    // The cluster's own container: the solid on older Androids, the wash over glass on QPR2.
+    val container = cs.surfaceContainerHigh
+    if (hasOp || hasMine || onSummarize != null || onAsk != null || hasComments) Surface(
+        modifier = if (GlassSupported) {
+            // Frosted glass on Android 17 QPR2, as the floating nav pill's (Glass.kt): the
+            // comments scrolling under the buttons blur through a wash of their container.
+            // The shadow goes, since it would smudge through a see-through surface.
+            Modifier.glass(
+                shape = CircleShape,
+                tint = container.copy(alpha = GlassDefaults.CardTint),
+                fallback = container,
+            )
+        } else {
+            Modifier
+        },
+        shape = CircleShape,
+        // Clear under the glass (glass draws the wash itself); the usual solid everywhere else.
+        color = glassOr(container),
+        contentColor = on,
+        shadowElevation = if (GlassSupported) 0.dp else 3.dp,
+    ) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (hasOp) btn(Icons.Rounded.RecordVoiceOver, "OP's comments (long-press for previous)", onLongClick = onPrevOp, onClick = onOp)
             if (hasMine) btn(Icons.Rounded.Person, "Your comments (long-press for previous)", onLongClick = onPrevMine, onClick = onMine)
