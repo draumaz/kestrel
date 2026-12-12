@@ -148,7 +148,7 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.rounded.AddCircleOutline
-import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -530,6 +530,8 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                 search = barSearch.takeIf { thread != null },
                 actions = {
                     if (thread != null) {
+                        // The floating New comment button's replacement, beside the 🔍 (#90's).
+                        IconButton(onClick = { actions.replyToPost() }) { Icon(Icons.Rounded.Add, "New comment") }
                         // Sort and your post's Edit are by the post itself (#402), so a long community
                         // name has room here; Sort is in ⋯ too, for when the post is scrolled away.
                         IconButton(onClick = {
@@ -579,7 +581,6 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     },
                     button = settings.threadFab,
                     position = settings.threadFabPosition,
-                    onComment = { actions.replyToPost() },
                     onTop = { scope.launch { listState.animateScrollToItem(0) } },
                     onSummarize = if (!aiKey.isNullOrEmpty()) ({ showSummarySheet(thread.post, flat) }) else null,
                     onAsk = if (!aiKey.isNullOrEmpty()) ({ showAskSheet(thread.post, flat) { id -> revealId = id } }) else null,
@@ -1212,8 +1213,9 @@ private fun OwnPostMenu(post: Post, vm: CommentsViewModel, nav: AppNavigator, bu
 
 /**
  * Two levels, like WhatsApp's (#72): a row for moving through the thread,
- * [↑ N new ↓] [OP] [your comment] [summarize] [ask] [● next/prev top-level], over a big
- * New comment button that folds as you scroll.
+ * [↑ N new ↓] [OP] [your comment] [summarize] [ask] [● next/prev top-level], with the
+ * scroll-to-top button under it when Settings has it. Writing comments moved up to the
+ * bar's + beside the search (#90's).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1231,7 +1233,6 @@ private fun ThreadToolbar(
     onPrevMine: () -> Unit,
     button: ThreadFab, // the big button under the row (#90)
     position: ThreadFabPosition,
-    onComment: () -> Unit,
     onTop: () -> Unit,
     onSummarize: (() -> Unit)?,
     onAsk: (() -> Unit)?,
@@ -1316,7 +1317,8 @@ private fun ThreadToolbar(
         }
     }
     when (button) {
-        ThreadFab.NEW_COMMENT -> CollapsingFab(Icons.Rounded.AddComment, button.label, expanded = false, onClick = onComment)
+        // The bar's + beside the comment search does it now (#90's): not two of them.
+        ThreadFab.NEW_COMMENT -> {}
         ThreadFab.SCROLL_TOP -> CollapsingFab(Icons.Rounded.VerticalAlignTop, button.label, expanded = false, onClick = onTop)
         ThreadFab.OFF -> {}
     }
