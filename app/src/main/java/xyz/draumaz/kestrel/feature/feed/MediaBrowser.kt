@@ -521,7 +521,9 @@ private fun VideoPage(p: Post, active: Boolean, video: BrowserVideo, decodeWidth
     val mine = video.owner == p.id
     Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onTap), contentAlignment = Alignment.Center) {
         AsyncImage(
-            model = rememberSizedRequest(p.previewUrl, decodeWidth),
+            // One still frame: this page's clip plays under it (VideoPage), so an animated
+            // preview behind the player would be a decoded frame re-uploaded per frame of it.
+            model = rememberSizedRequest(p.previewUrl, decodeWidth, still = true),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),

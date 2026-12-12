@@ -161,7 +161,6 @@ import xyz.draumaz.kestrel.feature.media.playsInline
 import xyz.draumaz.kestrel.feature.media.NsfwBlur
 import xyz.draumaz.kestrel.feature.media.postVideoUrl
 import xyz.draumaz.kestrel.feature.media.autoplayNow
-import xyz.draumaz.kestrel.feature.media.rememberPauseWhileScrolling
 import xyz.draumaz.kestrel.feature.post.hidePost
 import xyz.draumaz.kestrel.feature.post.showPostActionsSheet
 import xyz.draumaz.kestrel.feature.post.showReplySheet
@@ -645,13 +644,17 @@ private fun MiniCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: 
     }
 }
 
-/** Feed preview URL, mid-resolution when the data-saver setting is on. */
+/** Feed preview URL, mid-resolution when the data-saver setting is on (always for a GIF). */
 private fun cardImg(p: Post, s: Settings): String? {
-    val preview = if (s.midResThumbnails) p.previewMedUrl ?: p.previewUrl else p.previewUrl
+    // A GIF post's preview is the animation itself (Reddit serves the GIF at every resolution):
+    // the card asks for the smaller copy of it, which it shows as one still frame.
+    val mid = s.midResThumbnails || p.type == PostType.GIF
+    val preview = if (mid) p.previewMedUrl ?: p.previewUrl else p.previewUrl
     if (preview != null) return preview
     // Direct image links (preview.redd.it / i.redd.it / i.imgur.com) carry no
-    // preview block — use the URL itself.
-    if (p.type == PostType.IMAGE || p.type == PostType.GIF) return p.url
+    // preview block — use the URL itself. A GIF's never is a card picture: it is
+    // megabytes of frames to decode; its card plays Reddit's mp4 of it instead.
+    if (p.type == PostType.IMAGE) return p.url
     return null
 }
 
@@ -731,9 +734,10 @@ private fun Thumb(p: Post, a: PostActions, s: Settings, size: Dp) {
         contentAlignment = Alignment.Center,
     ) {
         if (url != null && !blur) {
-            // Cover-cropped into a square: 2× leaves room for a 2:1 image.
+            // Cover-cropped into a square: 2× leaves room for a 2:1 image. One still frame,
+            // never the animation (see FeedImage).
             SubcomposeAsyncImage(
-                model = rememberSizedRequest(url, px * 2),
+                model = rememberSizedRequest(url, px * 2, still = true),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -992,9 +996,8 @@ private fun Media(p: Post, a: PostActions, s: Settings, radius: Dp = 16.dp) {
 @Composable
 private fun MediaPreview(p: Post, a: PostActions, s: Settings, radius: Dp = 16.dp) {
     val cs = MaterialTheme.colorScheme
-    // Mid-res when the data-saver setting is on, like the other layouts.
-    val preview = if (s.midResThumbnails) p.previewMedUrl ?: p.previewUrl else p.previewUrl
-    val url = preview ?: p.gallery.firstOrNull()?.url
+    // The card's picture as every layout picks it (mid-res when the data-saver setting is on).
+    val url = cardImg(p, s) ?: p.gallery.firstOrNull()?.url
     val w = p.previewWidth
     val h = p.previewHeight
     val aspect = if (w != null && h != null && h > 0) w.toFloat() / h else 16f / 9f
@@ -1051,19 +1054,20 @@ private fun ArrivingFlair(p: Post, s: Settings, content: @Composable (UserFlair)
 @Composable
 private fun FeedImage(url: String, modifier: Modifier, brokenIcon: Boolean = false, standIn: String? = null) {
     val cs = MaterialTheme.colorScheme
-    val request = rememberSizedRequest(url, feedDecodeWidth(), standIn)
-    // Animated images (GIF, animated WebP) hold their frame while the feed scrolls;
-    // their ~15 fps render-thread clock fights the scroll otherwise.
-    val pauseWhileScrolling = rememberPauseWhileScrolling()
+    // One still frame, never the animation: a GIF plays in its card as Reddit's mp4, and
+    // drawing its GIF underneath too re-uploads a whole decoded bitmap per frame of it
+    // while scrolling (on r/gifs, AnimatedImageThread + the wuffs GIF decode pinned
+    // RenderThread). Animated images elsewhere hold their frame while the list scrolls.
+    val request = rememberSizedRequest(url, feedDecodeWidth(), standIn, still = true)
     if (brokenIcon) {
         // AsyncImage, not SubcomposeAsyncImage: subcomposition is slow in a scrolling list.
         var failed by remember(url) { mutableStateOf(false) }
         Box(modifier, contentAlignment = Alignment.Center) {
-            AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onSuccess = pauseWhileScrolling, onError = { failed = true })
+            AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
             if (failed) Icon(Icons.Outlined.BrokenImage, null, tint = cs.onSurfaceVariant)
         }
     } else {
-        AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier, onSuccess = pauseWhileScrolling)
+        AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     }
 }
 

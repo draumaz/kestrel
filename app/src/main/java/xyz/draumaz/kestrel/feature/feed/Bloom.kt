@@ -200,11 +200,15 @@ fun feedDecodeWidth(): Int {
  * it from upscaling: Coil's default, EXACT, scales every image to the requested width, so a 640px
  * mid-res preview became a 1350px bitmap on the Duo (four times the memory, and a slow scaling
  * pass on every decode) for no gain, since drawing scales it to the card just as well.
+ * [still]: decode one frame and never animate. A GIF post's preview is the animation itself; an
+ * animated draw re-uploads its whole bitmap to the render thread every ~15 fps of the scroll,
+ * which pinned that thread while scrolling a feed of GIFs. Its own memory key keeps a still
+ * entry apart from any animated copy of the same URL elsewhere (the viewer, comment media).
  */
 @Composable
-fun rememberSizedRequest(url: String?, widthPx: Int, standIn: String? = null): ImageRequest? {
+fun rememberSizedRequest(url: String?, widthPx: Int, standIn: String? = null, still: Boolean = false): ImageRequest? {
     val context = androidx.compose.ui.platform.LocalContext.current
-    return remember(url, widthPx, standIn) {
+    return remember(url, widthPx, standIn, still) {
         url?.let {
             ImageRequest.Builder(context).data(it).size(Size(Dimension(widthPx), Dimension.Undefined))
                 .precision(coil3.size.Precision.INEXACT)
@@ -212,6 +216,12 @@ fun rememberSizedRequest(url: String?, widthPx: Int, standIn: String? = null): I
                 // full post's copy loads), shown until [url] is ready and cross-faded, never a
                 // blank. Without transformations Coil keys memory by the URL alone.
                 .apply { if (standIn != null && standIn != it) placeholderMemoryCacheKey(standIn) }
+                .apply {
+                    if (still) {
+                        memoryCacheKey("$it#still@$widthPx")
+                        decoderFactory(coil3.decode.BitmapFactoryDecoder.Factory())
+                    }
+                }
                 .build()
         }
     }

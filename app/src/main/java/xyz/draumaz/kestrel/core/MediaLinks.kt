@@ -43,6 +43,9 @@ fun isMediaUrl(u: Uri): Boolean = isVideoUrl(u) || isImageUrl(u)
 /** True when the URL points at an animated GIF. */
 fun isGifUrl(u: Uri): Boolean = u.lowerPath().endsWith(".gif")
 
+/** [isGifUrl] for a URL string, which may carry a query (`…​.gif?width=640&s=…`). */
+fun isGifUrl(url: String?): Boolean = url != null && Uri.parse(url).lowerPath().endsWith(".gif")
+
 private val urlRe = Regex("""https?://[^\s<>)\]"]+""")
 
 /** Media URLs referenced anywhere in [markdown], de-duplicated, in order. */
