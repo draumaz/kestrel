@@ -114,6 +114,7 @@ import xyz.draumaz.kestrel.feature.feed.PollOptions
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -565,6 +566,7 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                     hasOp = hasOp,
                     hasMine = hasMine,
                     hasComments = settings.threadJumpNext && thread.comments.isNotEmpty(), // the ↓ button (#121)
+                    outline = settings.navOutline,
                     onPrevNew = { jumpNext(backwards = true, match = ::isNew) },
                     onNextNew = { jumpNext(match = ::isNew) },
                     onOp = { jumpNext { it.author == opAuthor } },
@@ -1222,6 +1224,7 @@ private fun ThreadToolbar(
     hasOp: Boolean,
     hasMine: Boolean,
     hasComments: Boolean,
+    outline: Boolean, // a thin outline, as the floating nav pill's (#29)
     onPrevNew: () -> Unit,
     onNextNew: () -> Unit,
     onOp: () -> Unit,
@@ -1287,6 +1290,8 @@ private fun ThreadToolbar(
         color = glassOr(container),
         contentColor = on,
         shadowElevation = if (GlassSupported) 0.dp else 3.dp,
+        // The nav pill's thin outline (#29), cloned so both floating bars read alike.
+        border = if (outline) BorderStroke(1.dp, cs.outlineVariant) else null,
     ) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (hasOp) btn(Icons.Rounded.RecordVoiceOver, "OP's comments (long-press for previous)", onLongClick = onPrevOp, onClick = onOp)
