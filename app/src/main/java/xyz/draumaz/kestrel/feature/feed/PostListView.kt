@@ -671,13 +671,14 @@ private fun FeedList(
     // and sit closer together.
     val display by remember { app.settings.state.map { it.postDisplay }.distinctUntilChanged() }.collectAsState(app.settings.value.postDisplay)
     val sideInset = listPadding.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val scrolling = remember(listState) { { listState.isScrollInProgress } }
     // The feed's inline clip pauses while this list scrolls and gets its card back once it
     // stops (see PauseInlineVideoWhileScrolling); read through a lambda, so scrolling doesn't
     // recompose anything.
-    PauseInlineVideoWhileScrolling { listState.isScrollInProgress }
+    PauseInlineVideoWhileScrolling(scrolling)
     // Animated GIFs in cards pause while this list scrolls (see rememberPauseWhileScrolling);
     // read through a lambda, so scrolling doesn't recompose the cards.
-    CompositionLocalProvider(LocalFeedSideInset provides sideInset, LocalListScrolling provides { listState.isScrollInProgress }) {
+    CompositionLocalProvider(LocalFeedSideInset provides sideInset, LocalListScrolling provides scrolling) {
         LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,

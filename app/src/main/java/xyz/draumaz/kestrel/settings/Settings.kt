@@ -159,7 +159,7 @@ enum class ReadDim { OFF, CARD, TEXT }
  */
 enum class HomeFab(val label: String) {
     OFF("Off"),
-    NEW_POST("New post"),
+    NEW_POST("New post"), // retired (moved to top bar's +); kept for stored ordinal stability
     SEARCH("Search"),
     SCROLL_TOP("Scroll to top"),
     REFRESH("Refresh"),
@@ -168,16 +168,9 @@ enum class HomeFab(val label: String) {
 
 /** The floating button in a thread (#90). Persisted by index (`threadFab`), so new ones go at the end. */
 enum class ThreadFab(val label: String) {
-    NEW_COMMENT("New comment"),
+    NEW_COMMENT("New comment"), // retired (moved to top bar's +); kept for stored ordinal stability
     SCROLL_TOP("Scroll to top"),
     OFF("Off"),
-}
-
-/** Horizontal position of the floating toolbar in a thread. Persisted by index (`threadFabPosition`). */
-enum class ThreadFabPosition(val label: String) {
-    LEFT("Left"),
-    MIDDLE("Middle"),
-    RIGHT("Right"),
 }
 
 /** How posts are laid out in feeds. Persisted by index (`postDisplay`). */
@@ -356,11 +349,10 @@ data class Settings(
     val notifyInbox: Boolean = false, // background-poll the inbox + local notifications
     val inboxCheckMinutes: Int = 15, // how often (#188): 15 is Android's shortest
     val redditAppNotifications: Boolean = false, // take over the Reddit app's notifications (needs notification access)
-    val homeFab: HomeFab = HomeFab.NEW_POST, // floating button on Home and in subreddits (#90)
+    val homeFab: HomeFab = HomeFab.OFF, // floating button on Home and in subreddits (#90)
     val subredditFab: HomeFab? = null, // subreddits' own floating button; null: the same as Home's (#300)
     val fabHideOnScroll: Boolean = false, // the feeds' floating button hides as you scroll down, not just folds (#301)
-    val threadFab: ThreadFab = ThreadFab.NEW_COMMENT, // floating button in a thread (#90)
-    val threadFabPosition: ThreadFabPosition = ThreadFabPosition.RIGHT, // horizontal position of the thread toolbar
+    val threadFab: ThreadFab = ThreadFab.OFF, // floating button in a thread (#90)
     val threadJumpOp: Boolean = true, // show OP comments jump button in thread toolbar
     val threadJumpMine: Boolean = true, // show your comments jump button in thread toolbar
     val threadJumpNew: Boolean = true, // the thread toolbar's "X new" comments stepper (#401)

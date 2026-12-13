@@ -20,7 +20,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.draumaz.kestrel.app
 import xyz.draumaz.kestrel.nav.LocalNavigator
 import xyz.draumaz.kestrel.nav.Route
-import xyz.draumaz.kestrel.settings.HomeFab
 import kotlinx.coroutines.launch
 
 /**
@@ -49,8 +48,7 @@ fun FrontpageScreen() {
         },
         floatingActionButton = {
             FeedFab(
-                // A bar's own + beside the search does it now: not two of them.
-                if (settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
+                settings.homeFab,
                 fab.expanded,
                 settings.fabHideOnScroll,
                 onNewPost = { nav.push(Route.Submit()) },

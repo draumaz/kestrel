@@ -37,7 +37,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import xyz.draumaz.kestrel.settings.HomeFab
@@ -132,8 +131,7 @@ fun FeedFab(
     modifier: Modifier = Modifier,
 ) {
     val (icon, onClick) = when (kind) {
-        HomeFab.OFF -> return
-        HomeFab.NEW_POST -> Icons.Rounded.Edit to onNewPost
+        HomeFab.OFF, HomeFab.NEW_POST -> return
         HomeFab.SEARCH -> SearchIcon to onSearch
         HomeFab.SCROLL_TOP -> Icons.Rounded.VerticalAlignTop to onTop
         HomeFab.REFRESH -> Icons.Rounded.Refresh to onRefresh

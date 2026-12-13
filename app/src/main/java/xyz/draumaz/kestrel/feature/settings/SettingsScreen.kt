@@ -44,7 +44,6 @@ import xyz.draumaz.kestrel.settings.HeaderHeight
 import xyz.draumaz.kestrel.settings.CornerRoundness
 import xyz.draumaz.kestrel.settings.HomeFab
 import xyz.draumaz.kestrel.settings.ThreadFab
-import xyz.draumaz.kestrel.settings.ThreadFabPosition
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Notifications
@@ -1051,7 +1050,7 @@ fun SettingsList(
         }
         if (s.topBarMode == TopBarMode.FULL) {
             switch(
-                "New post in the top bar", "A New post button beside your profile picture",
+                "Filled New post button", "A filled button beside your profile picture (off: plain + with centered search)",
                 Icons.Outlined.PostAdd, s.fullBarNewPost, ctrl::setFullBarNewPost,
             )
         }
@@ -1059,15 +1058,16 @@ fun SettingsList(
             "Top bar menu", "Choose and order the buttons in the menu " + if (s.topBarMode == TopBarMode.EXPANDABLE) "⋯ opens" else "your profile picture opens",
             Icons.Rounded.Tune,
         ) { showTopBarMenuSettings(s.topBarMode) }
+        val homeFabs = HomeFab.entries.filter { it != HomeFab.NEW_POST }
         tile("Floating button on Home", s.homeFab.label, Icons.Rounded.Edit, onClick = launch {
-            pickOption(HomeFab.entries.map { PickOption(it, it.label) }, s.homeFab)?.let(ctrl::setHomeFab)
+            pickOption(homeFabs.map { PickOption(it, it.label) }, s.homeFab)?.let(ctrl::setHomeFab)
         })
         // Subreddits' own button, or Home's (#300). -1 is "Same as Home" (null is a dismissed picker).
         tile(
             "Floating button in subreddits", s.subredditFab?.label ?: "Same as Home (${s.homeFab.label})", Icons.Rounded.Edit,
             onClick = launch {
                 pickOption(
-                    listOf(PickOption(-1, "Same as Home", s.homeFab.label)) + HomeFab.entries.map { PickOption(it.ordinal, it.label) },
+                    listOf(PickOption(-1, "Same as Home", s.homeFab.label)) + homeFabs.map { PickOption(it.ordinal, it.label) },
                     s.subredditFab?.ordinal ?: -1,
                 )?.let { ctrl.setSubredditFab(HomeFab.entries.getOrNull(it)) }
             },
@@ -1154,11 +1154,9 @@ fun SettingsList(
         )
         divider("posts-threads")
         // The floating buttons in a thread.
+        val threadFabs = ThreadFab.entries.filter { it != ThreadFab.NEW_COMMENT }
         tile("Floating button in threads", s.threadFab.label, Icons.Outlined.ModeComment, onClick = launch {
-            pickOption(ThreadFab.entries.map { PickOption(it, it.label) }, s.threadFab)?.let(ctrl::setThreadFab)
-        })
-        tile("Jump button position in threads", s.threadFabPosition.label, Icons.Rounded.KeyboardArrowDown, onClick = launch {
-            pickOption(ThreadFabPosition.entries.map { PickOption(it, it.label) }, s.threadFabPosition)?.let(ctrl::setThreadFabPosition)
+            pickOption(threadFabs.map { PickOption(it, it.label) }, s.threadFab)?.let(ctrl::setThreadFab)
         })
         switch(
             "Next comment button",

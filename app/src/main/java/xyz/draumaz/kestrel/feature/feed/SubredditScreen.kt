@@ -53,7 +53,6 @@ import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import xyz.draumaz.kestrel.settings.HeaderHeight
-import xyz.draumaz.kestrel.settings.HomeFab
 import xyz.draumaz.kestrel.settings.TopBarMode
 import xyz.draumaz.kestrel.nav.searchMorphSource
 import xyz.draumaz.kestrel.nav.searchMorphSourceText
@@ -264,10 +263,8 @@ fun SubredditScreen(name: String) {
     FloatingNavOver {
     Scaffold(
         floatingActionButton = {
-            val fabKind = settings.subredditFab ?: settings.homeFab
             FeedFab(
-                // The bar's + beside the search does it now: not two of them.
-                if (fabKind == HomeFab.NEW_POST) HomeFab.OFF else fabKind,
+                settings.subredditFab ?: settings.homeFab,
                 fab.expanded,
                 settings.fabHideOnScroll,
                 onNewPost = { nav.push(Route.Submit(name)) },

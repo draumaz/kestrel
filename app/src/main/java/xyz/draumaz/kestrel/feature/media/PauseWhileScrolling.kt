@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -49,8 +50,10 @@ fun rememberPauseWhileScrolling(): (AsyncImagePainter.State.Success) -> Unit {
 @Composable
 fun PauseInlineVideoWhileScrolling(scrolling: () -> Boolean) {
     val pool = remember { app.media.inlinePlayer }
-    LaunchedEffect(pool, scrolling) {
-        snapshotFlow { scrolling() }.distinctUntilChanged().collect { pool.setScrolling(it) }
+    val owner = remember { Any() }
+    val currentScrolling by rememberUpdatedState(scrolling)
+    LaunchedEffect(pool, owner) {
+        snapshotFlow { currentScrolling() }.distinctUntilChanged().collect { pool.setScrolling(owner, it) }
     }
-    DisposableEffect(pool) { onDispose { pool.setScrolling(false) } }
+    DisposableEffect(pool, owner) { onDispose { pool.setScrolling(owner, false) } }
 }

@@ -35,7 +35,6 @@ import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.rememberFabScroll
 import xyz.draumaz.kestrel.feature.feed.FeedFab
-import xyz.draumaz.kestrel.settings.HomeFab
 import xyz.draumaz.kestrel.settings.postsTabKey
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.mutableIntStateOf
@@ -277,8 +276,7 @@ internal fun FrontpageTab(selected: Boolean) {
             HidingTopBar(bar, Modifier.statusBarsPadding(), fade = !settings.floatingChips) { actionRow() }
         }
         FeedFab(
-            // A bar's own + beside the search does it now, in every bar mode: not two of them.
-            if (settings.homeFab == HomeFab.NEW_POST) HomeFab.OFF else settings.homeFab,
+            settings.homeFab,
             fab.expanded,
             settings.fabHideOnScroll,
             // In a favorite community, a new post goes there.

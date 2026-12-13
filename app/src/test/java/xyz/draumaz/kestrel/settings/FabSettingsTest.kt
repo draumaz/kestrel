@@ -15,9 +15,9 @@ class FabSettingsTest {
     @Test
     fun `defaults keep today's buttons`() {
         val d = Settings()
-        // One button for Home and subreddits: never set, it's New post (subreddits' button until now).
-        assertEquals(HomeFab.NEW_POST, d.homeFab)
-        assertEquals(ThreadFab.NEW_COMMENT, d.threadFab)
+        // New post and New comment moved to the top bars' +, so floating buttons default to Off.
+        assertEquals(HomeFab.OFF, d.homeFab)
+        assertEquals(ThreadFab.OFF, d.threadFab)
         // #300 and #301: subreddits keep Home's button and it folds, not hides, until changed.
         assertEquals(null, d.subredditFab)
         assertEquals(false, d.fabHideOnScroll)

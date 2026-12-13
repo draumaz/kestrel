@@ -73,6 +73,7 @@ import xyz.draumaz.kestrel.ui.GlassSupported
 import xyz.draumaz.kestrel.ui.glass
 import xyz.draumaz.kestrel.ui.glassOr
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import xyz.draumaz.kestrel.state.LocalAuthorIcons
 import xyz.draumaz.kestrel.state.LocalHideAuthorDots
@@ -88,7 +89,6 @@ import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.feature.feed.FabScroll
 import xyz.draumaz.kestrel.feature.feed.CollapsingFab
 import xyz.draumaz.kestrel.settings.ThreadFab
-import xyz.draumaz.kestrel.settings.ThreadFabPosition
 import xyz.draumaz.kestrel.feature.feed.rememberFabScroll
 import androidx.compose.material3.FabPosition
 import androidx.compose.material.icons.rounded.VerticalAlignTop
@@ -579,7 +579,6 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
                         jumpNext(backwards = true) { it.author == username }
                     },
                     button = settings.threadFab,
-                    position = settings.threadFabPosition,
                     onTop = { scope.launch { listState.animateScrollToItem(0) } },
                     onSummarize = if (!aiKey.isNullOrEmpty()) ({ showSummarySheet(thread.post, flat) }) else null,
                     onAsk = if (!aiKey.isNullOrEmpty()) ({ showAskSheet(thread.post, flat) { id -> revealId = id } }) else null,
@@ -1233,7 +1232,6 @@ private fun ThreadToolbar(
     onMine: () -> Unit,
     onPrevMine: () -> Unit,
     button: ThreadFab, // the big button under the row (#90)
-    position: ThreadFabPosition,
     onTop: () -> Unit,
     onSummarize: (() -> Unit)?,
     onAsk: (() -> Unit)?,
@@ -1270,8 +1268,9 @@ private fun ThreadToolbar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-    // The cluster's own container: the solid on older Androids, the wash over glass on QPR2.
-    val container = cs.surfaceContainerHigh
+    // The cluster's own container, matching FloatingNav: surfaceContainerHigh in dark,
+    // surfaceContainer in light; frosted glass on QPR2, FloatingNav's 14dp shadow elsewhere.
+    val container = if (cs.surface.luminance() < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
     if (hasOp || hasMine || onSummarize != null || onAsk != null || hasComments) Surface(
         modifier = if (GlassSupported) {
             // Frosted glass on Android 17 QPR2, as the floating nav pill's (Glass.kt): the
@@ -1283,13 +1282,12 @@ private fun ThreadToolbar(
                 fallback = container,
             )
         } else {
-            Modifier
+            Modifier.shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
         },
         shape = CircleShape,
         // Clear under the glass (glass draws the wash itself); the usual solid everywhere else.
         color = glassOr(container),
         contentColor = on,
-        shadowElevation = if (GlassSupported) 0.dp else 3.dp,
         // The nav pill's thin outline (#29), cloned so both floating bars read alike.
         border = if (outline) BorderStroke(1.dp, cs.outlineVariant) else null,
     ) {

@@ -4,7 +4,6 @@ import xyz.draumaz.kestrel.ui.Loading
 import androidx.media3.common.C
 import androidx.media3.common.AudioAttributes
 import android.content.Context
-import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -14,11 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -33,24 +30,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -70,6 +61,7 @@ import xyz.draumaz.kestrel.settings.autoplayMode
 import xyz.draumaz.kestrel.feature.feed.feedDecodeWidth
 import xyz.draumaz.kestrel.feature.feed.rememberSizedRequest
 import xyz.draumaz.kestrel.core.net.Redgifs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,8 +138,9 @@ class InlineVideoPool(private val context: Context) {
     /** A full-screen viewer is open over the feed (it stays composed beneath). */
     private var covered = false
 
-    /** The list around the cards is scrolling: no clip is decoded or handed over until it stops. */
-    private var scrolling = false
+    /** Lists currently scrolling (tracked per owner so two panes don't clobber each other). */
+    private val scrollers = mutableSetOf<Any>()
+    private val scrolling: Boolean get() = scrollers.isNotEmpty()
 
 
     private val _active = MutableStateFlow<Any?>(null)
@@ -171,6 +164,7 @@ class InlineVideoPool(private val context: Context) {
 
     /** Consecutive unexpected errors, so a broken surface retries a few times, then gives up. */
     private var unexpectedErrors = 0
+    private var retryJob: Job? = null
 
     init {
         // Pause with the app; resume the active clip on return.
@@ -195,16 +189,18 @@ class InlineVideoPool(private val context: Context) {
     }
 
     /**
-     * The list is scrolling. Handing the player to the next card mid-fling is a new media
+     * A list is scrolling. Handing the player to the next card mid-fling is a new media
      * item and a fresh decoder per card, all competing with the scroll for the render thread —
      * what made a feed of GIFs stutter (a hand-off per swipe: stop, setMediaItem, prepare).
-     * While it scrolls the clip pauses and the player stays where it is; when the list stops,
-     * the most visible card gets it ([recompute]).
+     * While any list scrolls the clip pauses and the player stays where it is; once all lists
+     * stop, the most visible card gets it ([recompute]).
      */
-    fun setScrolling(value: Boolean) {
-        if (scrolling == value) return
-        scrolling = value
-        if (value) player?.pause() else { recompute(); resume() }
+    fun setScrolling(owner: Any, value: Boolean) {
+        val was = scrolling
+        if (value) scrollers.add(owner) else scrollers.remove(owner)
+        val now = scrolling
+        if (was == now) return
+        if (now) player?.pause() else { recompute(); resume() }
     }
 
     /** Plays the active clip when the app, the viewer and the list are all at rest. */
@@ -232,23 +228,26 @@ class InlineVideoPool(private val context: Context) {
             override fun onPlayerError(error: PlaybackException) {
                 // A surface caught mid-swap throws an unexpected runtime error rather than a bad
                 // address: retry this clip's own source a few times, don't burn a #371 fallback.
-                if (error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED && activeSrc != null && unexpectedErrors < 3) {
+                val expectedKey = _active.value
+                val expectedUrl = activeUrl
+                val expectedSrc = activeSrc
+                if (error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED && expectedKey != null && expectedUrl != null && expectedSrc != null && unexpectedErrors < 3) {
                     unexpectedErrors++
-                    scope.launch {
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
                         delay(400)
-                        val pl = player ?: return@launch
-                        val url = activeUrl ?: return@launch
-                        val src = activeSrc ?: return@launch
-                        if (_active.value != null) start(pl, src, url)
+                        if (_active.value == expectedKey && activeUrl == expectedUrl && activeSrc == expectedSrc) {
+                            start(p, expectedSrc, expectedUrl)
+                        }
                     }
                     return
                 }
                 Analytics.mediaError(p.currentMediaItem?.localConfiguration?.uri?.host, "video")
                 // Reddit refused this address (#371): its next one for the same video. With none
                 // left, say so — a spinner over the poster would spin for ever.
-                val url = activeUrl ?: return
-                val next = VideoFallbacks.next(url, activeSrc ?: url)
-                if (next == null) _failed.value = true else start(player!!, next, url)
+                val url = expectedUrl ?: return
+                val next = VideoFallbacks.next(url, expectedSrc ?: url)
+                if (next == null) _failed.value = true else start(p, next, url)
             }
         })
         player = p
@@ -295,45 +294,26 @@ class InlineVideoPool(private val context: Context) {
     /** The one TextureView bound to the player right now ([attach]). */
     private var attached: TextureView? = null
 
-    /** Whether the player's output is currently bound to [attached]. */
-    private var bound = false
-
     /**
-     * Binds the pool's player to [view]'s surface. A view on its way out is stopped off first,
-     * and the bind waits for its surface texture: re-pointing a codec that is streaming into a
-     * SurfaceTexture that is dying is what threw "generation number mismatch" and parked the UI
-     * thread mid-scroll. Already-bound views are left alone, so a pane taking its clip back
-     * after a peer had it never re-binds twice.
+     * Binds the pool's player to [view]. Any previous view is cleared and stopped first so the
+     * codec never writes into a dying SurfaceTexture; ExoPlayer itself manages the view's
+     * SurfaceTextureListener lifecycle (including releasing the SurfaceTexture on destroy).
      */
     fun attach(view: TextureView) {
-        if (attached === view && bound) return
+        if (attached === view) return
         val p = player()
-        if (attached !== null && attached !== view) p.stop()
+        attached?.let { prev ->
+            p.clearVideoTextureView(prev)
+            p.stop()
+        }
         attached = view
-        bound = false
-        view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                if (attached === view) {
-                    p.setVideoTextureView(view)
-                    bound = true
-                }
-            }
-
-            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
-            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture) = false
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
-        }
-        if (view.isAvailable) {
-            p.setVideoTextureView(view)
-            bound = true
-        }
+        p.setVideoTextureView(view)
     }
 
     /** Unbinds [view] — but only while it is the one bound: a disposed card must not clear another's surface. */
     fun detach(view: TextureView) {
         if (attached === view) {
             attached = null
-            bound = false
             player?.clearVideoTextureView(view)
         }
     }
@@ -353,6 +333,9 @@ class InlineVideoPool(private val context: Context) {
 
         val p = player
         activeUrl?.let { url -> p?.let { positions[url] = it.currentPosition } }
+        retryJob?.cancel()
+        retryJob = null
+        unexpectedErrors = 0
         if (best == null) {
             _active.value = null
             activeUrl = null
@@ -437,7 +420,7 @@ internal fun InlineVideoImpl(url: String, height: Dp, onTap: () -> Unit, modifie
     ) {
         // The poster stays underneath; the video fades in on top once it has a frame. A GIF's
         // poster is the animation itself: sized like a card's picture and decoded to its first
-        // frame, so nothing animates or downloads megabytes under the playing clip (#…).
+        // frame, so nothing animates or downloads megabytes under the playing clip.
         val posterRequest = rememberSizedRequest(poster, feedDecodeWidth(), still = true)
         if (posterRequest != null) {
             AsyncImage(posterRequest, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
