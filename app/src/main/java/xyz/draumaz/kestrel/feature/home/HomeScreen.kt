@@ -56,17 +56,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.platform.LocalView
-import xyz.draumaz.kestrel.feature.feed.Haptics
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import xyz.draumaz.kestrel.feature.settings.confirmDialog
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.BorderStroke
@@ -886,8 +880,8 @@ private fun KeepAliveTabs(
 /**
  * Compact floating nav: a centred pill of icon buttons; the current tab
  * expands into a filled primary pill with its label (when labels are on).
- * Outlined and lifted so it reads apart from the posts behind it. Dragging
- * a finger along it moves the selection from tab to tab.
+ * Outlined and lifted so it reads apart from the posts behind it. Each tab
+ * is a direct tap; the bar itself has no drag gesture.
  */
 @Composable
 internal fun FloatingNav(
@@ -903,13 +897,6 @@ internal fun FloatingNav(
     val cs = MaterialTheme.colorScheme
     val dark = cs.surface.luminance() < 0.5f
     val shape = RoundedCornerShape(32.dp)
-    val view = LocalView.current
-    // Each tab's horizontal span in the row, for drag hit-testing.
-    val spans = remember { arrayOfNulls<ClosedFloatingPointRange<Float>>(navItems.size) }
-    // A tab that left the bar keeps no span to be dragged onto.
-    LaunchedEffect(order) { for (i in spans.indices) if (i !in order) spans[i] = null }
-    val current by rememberUpdatedState(selected)
-    val select by rememberUpdatedState(onSelected)
     // Your picture as the Profile tab's icon, signed in (#219).
     val session by app.session.state.collectAsStateWithLifecycle()
     val me by app.feed.me.collectAsStateWithLifecycle()
@@ -937,23 +924,7 @@ internal fun FloatingNav(
             border = if (outline) BorderStroke(1.dp, cs.outlineVariant) else null,
         ) {
             Row(
-                Modifier
-                    .pointerInput(Unit) {
-                        // Only switch once the finger is inside another tab, so a
-                        // tab growing under it can't bounce the selection back.
-                        fun pick(x: Float) {
-                            val i = spans.indexOfFirst { it != null && x in it }
-                            if (i >= 0 && i != current) {
-                                Haptics.tap(view)
-                                select(i)
-                            }
-                        }
-                        detectHorizontalDragGestures(
-                            onDragStart = { pick(it.x) },
-                            onHorizontalDrag = { change, _ -> pick(change.position.x) },
-                        )
-                    }
-                    .padding(horizontal = 8.dp),
+                Modifier.padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -972,10 +943,6 @@ internal fun FloatingNav(
                         avatar = if (i == 3) avatar else null,
                         showLabel = showLabels,
                         onClick = { onSelected(i) },
-                        modifier = Modifier.onPlaced { c ->
-                            val x = c.positionInParent().x
-                            spans[i] = x..(x + c.size.width)
-                        },
                     )
                 }
             }
