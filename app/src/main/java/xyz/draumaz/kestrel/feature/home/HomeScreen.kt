@@ -458,6 +458,7 @@ fun FloatingNavOver(subreddit: String? = null, content: @Composable () -> Unit) 
     // Anchored outside NavHost (NavDock) so the pill stays put across Home ↔ Subreddit.
     val dock = LocalNavDock.current?.takeIf { bottomBar }
     val navHere = bottomBar && (dock == null || !dock.external)
+    val selectedTab = if (subreddit != null) 1 else 0
     val onPick: (Int) -> Unit = remember(nav, subreddit) {
         if (subreddit != null) ({ i -> nav.openTabFromSubreddit(i, subreddit) }) else nav::openTabFromSideBar
     }
@@ -474,7 +475,7 @@ fun FloatingNavOver(subreddit: String? = null, content: @Composable () -> Unit) 
                     DockNav(
                         dock,
                         NavPillState(
-                            selected = 0,
+                            selected = selectedTab,
                             unread = unread,
                             order = order,
                             inboxInProfile = settings.inboxInProfile,
@@ -486,7 +487,7 @@ fun FloatingNavOver(subreddit: String? = null, content: @Composable () -> Unit) 
                 } else {
                     xyz.draumaz.kestrel.ui.BottomFade(Modifier.align(Alignment.BottomCenter))
                     FloatingNav(
-                        selected = 0,
+                        selected = selectedTab,
                         unread = unread,
                         order = order,
                         inboxInProfile = settings.inboxInProfile,
