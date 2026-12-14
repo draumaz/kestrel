@@ -443,25 +443,42 @@ fun PostDetailScreen(subreddit: String, postId: String, focusCommentId: String?)
     // Typing searches; closing the field empties it, which clears the highlights.
     LaunchedEffect(barSearch) { snapshotFlow { queryState.value }.drop(1).collect { search(it) } }
 
+    // In-flight jump target: while a jump scroll is still animating, spam-tapping steps from the
+    // queued target instead of waiting for firstVisibleItemIndex to catch up.
+    var jumpTarget by remember { mutableStateOf<Int?>(null) }
+    var jumpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun scrollToJump(target: Int) {
+        jumpJob?.cancel()
+        jumpTarget = target
+        jumpJob = scope.launch {
+            try {
+                listState.animateScrollToItem(target)
+            } finally {
+                if (jumpTarget == target) jumpTarget = null
+            }
+        }
+    }
+
     /**
-     * Scrolls to the next comment below the current top that passes [match],
-     * wrapping to the first when moving forward. False when none does. List
-     * index 0 is the post header, so comment `ci` lives at list index `ci + 1`.
+     * Scrolls to the next comment below the current top (or in-flight jump target) that passes
+     * [match], wrapping to the first when moving forward. False when none does. List index 0 is
+     * the post header, so comment `ci` lives at list index `ci + 1`.
      */
     fun jumpNext(backwards: Boolean = false, match: (Comment) -> Boolean): Boolean {
         if (flat.isEmpty()) return false
-        val topIndex = listState.firstVisibleItemIndex
+        val anchor = if (jumpJob?.isActive == true) jumpTarget ?: listState.firstVisibleItemIndex else listState.firstVisibleItemIndex
         val hits = flat.indices.filter { !flat[it].isMore && match(flat[it]) }.map { it + 1 }
         if (hits.isEmpty()) return false
-        val target = if (backwards) hits.lastOrNull { it < topIndex } ?: return false
-        else hits.firstOrNull { it > topIndex } ?: hits.first()
-        scope.launch { listState.animateScrollToItem(target) }
+        val target = if (backwards) hits.lastOrNull { it < anchor } ?: return false
+        else hits.firstOrNull { it > anchor } ?: hits.first()
+        scrollToJump(target)
         return true
     }
 
     // The previous top-level comment; from the first one, the post itself (#322).
     fun prevTopLevel() {
-        if (!jumpNext(backwards = true) { it.depth == 0 }) scope.launch { listState.animateScrollToItem(0) }
+        if (!jumpNext(backwards = true) { it.depth == 0 }) scrollToJump(0)
     }
 
     // Settings → Volume keys move between comments: while this thread is the
@@ -1431,7 +1448,7 @@ private fun PostHeader(post: Post, fresh: Boolean, translate: (@Composable (Dp) 
         Column(Modifier.weight(1f)) {
         Text(
             subredditName(p.subredditPrefixed),
-            Modifier.liftedAway(LocalCommunityLift.current, LiftPart.NAME).clickable { nav.openSubreddit(p.subreddit) },
+            Modifier.liftedAway(LocalCommunityLift.current, LiftPart.NAME).clickable { nav.openSubreddit(p.subreddit) }.keyTapHaptic(),
             fontWeight = FontWeight.Bold,
             color = cs.primary,
         )
@@ -1574,7 +1591,7 @@ private fun CalmPostHeader(
                         imageUrl = about?.iconUrl?.takeIf { icons.subredditIcons },
                         // It goes up into the bar as the page scrolls (#348); the poster's
                         // picture on it stays with the post.
-                        modifier = Modifier.liftedAway(lift, LiftPart.ICON).clickable { nav.openSubreddit(p.subreddit) },
+                        modifier = Modifier.liftedAway(lift, LiftPart.ICON).clickable { nav.openSubreddit(p.subreddit) }.keyTapHaptic(),
                     )
                     // The poster's picture on the community's, as on the cards (#306).
                     if (icons.postAvatars) {
@@ -1592,7 +1609,7 @@ private fun CalmPostHeader(
                 val nameWeight = FontWeight.SemiBold
                 Text(
                     subredditName(p.subredditPrefixed.ifEmpty { p.subreddit }),
-                    Modifier.liftedAway(lift, LiftPart.NAME).clickable { nav.openSubreddit(p.subreddit) },
+                    Modifier.liftedAway(lift, LiftPart.NAME).clickable { nav.openSubreddit(p.subreddit) }.keyTapHaptic(),
                     fontSize = 15.sp,
                     fontWeight = nameWeight,
                     maxLines = 1,
@@ -2002,20 +2019,22 @@ private fun CommentTile(
                     if (depth > 0) drawRect(edge, Offset(if (rtl) size.width - w else 0f, 0f), Size(w, size.height))
                     if (voteEdge != null && !settings.voteGlow) drawRect(voteEdge, Offset(if (rtl) 0f else size.width - w, 0f), Size(w, size.height))
                 }
+                // Long-press anywhere on the comment (outside buttons/links) collapses or expands it;
+                // tap re-expands a collapsed comment (or collapses when tap-to-collapse is on).
+                .combinedClickable(
+                    interactionSource = null,
+                    indication = null,
+                    onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
+                    onLongClick = {
+                        Haptics.tap(hapticView)
+                        if (revealOnLongPress && !collapsed) reveal() else toggle()
+                    },
+                )
                 .padding(start = if (depth > 0) 4.dp else 0.dp),
         ) {
-            // Long-press collapses the whole subtree; tap re-expands a collapsed
-            // comment (so a tap can't accidentally collapse) unless tap-to-collapse is on.
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
-                        onLongClick = {
-                            Haptics.tap(hapticView)
-                            if (revealOnLongPress && !collapsed) reveal() else toggle()
-                        },
-                    )
                     .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2080,14 +2099,14 @@ private fun CommentTile(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .then(commentBodyTap(tapToCollapse, buttonsOnTap, revealOnLongPress, toggle, reveal))
                         .padding(horizontal = 12.dp),
                 ) {
-                    // Plain text, not selectable: a selectable paragraph is far
-                    // heavier to build while scrolling through hundreds of
-                    // comments (and swallows taps for tap-to-collapse).
-                    // "Copy text" is in the ⋯ menu.
-                    ScaledText(TextKind.COMMENT) { BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3) }
+                    // Selectable unless tap-to-collapse is on: long-pressing text highlights it
+                    // (with Copy / Quote) instead of collapsing; long-pressing anywhere else on
+                    // the comment outside buttons collapses or expands it.
+                    ScaledText(TextKind.COMMENT) {
+                        BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3, selectable = !tapToCollapse, onQuote = { actions.reply(comment, it) })
+                    }
                 }
                 if (!buttonsOnTap) {
                     CommentActionsRow(comment, isOwn, actions)
@@ -2590,18 +2609,21 @@ private fun CalmCommentRow(
                     }
                 }
                 .voteGlow(voteEdge.takeIf { settings.voteGlow }, rtl, fadeTop = true)
+                // Long-press anywhere on the comment (outside buttons/links) collapses or expands it;
+                // tap re-expands a collapsed comment (or collapses when tap-to-collapse is on).
+                .combinedClickable(
+                    interactionSource = null,
+                    indication = null,
+                    onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
+                    onLongClick = {
+                        Haptics.tap(hapticView)
+                        if (revealOnLongPress && !collapsed) reveal() else toggle()
+                    },
+                )
                 .padding(start = calmIndent(depth), top = 10.dp, end = 16.dp, bottom = 8.dp),
         ) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = { if (collapsed || tapToCollapse) toggle() else if (buttonsOnTap) reveal() },
-                        onLongClick = {
-                            Haptics.tap(hapticView)
-                            if (revealOnLongPress && !collapsed) reveal() else toggle()
-                        },
-                    ),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // The name is measured first and never gives way: the flair (weighted,
@@ -2686,10 +2708,11 @@ private fun CalmCommentRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .then(commentBodyTap(tapToCollapse, buttonsOnTap, revealOnLongPress, toggle, reveal)),
+                    .padding(top = 4.dp),
             ) {
-                ScaledText(TextKind.COMMENT) { BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3) }
+                ScaledText(TextKind.COMMENT) {
+                    BodyWithMedia(comment.body, comment.media, nav, maxMedia = 3, selectable = !tapToCollapse, onQuote = { actions.reply(comment, it) })
+                }
             }
             // ↑ score ↓ · Reply · Collapse · ⋯ — small, 32dp targets. Deep in a thread the row
             // is narrow: the words go, the icons stay, so ⋯ (Edit, Delete…) isn't pushed off
@@ -2761,15 +2784,6 @@ private fun CalmCommentButtons(comment: Comment, isOwn: Boolean, actions: Thread
                 }
             }
             }
-}
-
-/** What a tap on a comment's text does: collapse, show its buttons (#239) or nothing. */
-@OptIn(ExperimentalFoundationApi::class)
-private fun commentBodyTap(tapToCollapse: Boolean, buttonsOnTap: Boolean, revealOnLongPress: Boolean, toggle: () -> Unit, reveal: () -> Unit): Modifier = when {
-    revealOnLongPress -> Modifier.combinedClickable(indication = null, interactionSource = null, onClick = toggle, onLongClick = reveal)
-    tapToCollapse -> Modifier.clickable(indication = null, interactionSource = null, onClick = toggle)
-    buttonsOnTap -> Modifier.clickable(indication = null, interactionSource = null, onClick = reveal)
-    else -> Modifier
 }
 
 /** Calm thread's collapse / expand control: a labelled tonal pill, easy to spot and hit. */
@@ -2921,7 +2935,7 @@ private fun CommunityInBar(post: Post, lift: CommunityLift, calm: Boolean) {
         alpha = if (lift.travels(part)) (if (p >= 1f) 1f else 0f) else p
     }
     Row(
-        if (shown) Modifier.clickable { nav.openSubreddit(post.subreddit) } else Modifier,
+        if (shown) Modifier.clickable { nav.openSubreddit(post.subreddit) }.keyTapHaptic() else Modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (calm && !settings.subredditIconsHidden) {
