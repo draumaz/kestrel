@@ -1,6 +1,8 @@
 package xyz.draumaz.kestrel.feature.media
 
 import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -67,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -115,6 +119,7 @@ import xyz.draumaz.kestrel.core.RedditConstants
 import xyz.draumaz.kestrel.core.net.Http
 import xyz.draumaz.kestrel.nav.MediaViewer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * An ExoPlayer on the shared OkHttp pool (warm connections to v.redd.it).
@@ -374,6 +379,10 @@ internal fun VideoViewer(route: MediaViewer.Video, progress: () -> Float = { 1f 
                 if (flash == shown) flash = null
             }
             var pan by remember { mutableStateOf(Offset.Zero) }
+            val flingScope = rememberCoroutineScope()
+            val decay = rememberSplineBasedDecay<Float>()
+            val fling = remember { PanFling() }
+            val stretch = with(LocalDensity.current) { 80.dp.toPx() }
             // Zoomed in, it fades on close instead of shrinking back.
             LaunchedEffect(zoom > 1f) { growth?.zoomed = zoom > 1f }
             Box(
@@ -404,9 +413,11 @@ internal fun VideoViewer(route: MediaViewer.Video, progress: () -> Float = { 1f 
                                 if (zoom <= 1f && zone != TapZone.Middle) {
                                     seekIn(zone)
                                 } else if (zoom > 1f) {
+                                    fling.job?.cancel()
                                     zoom = 1f
                                     pan = Offset.Zero
                                 } else {
+                                    fling.job?.cancel()
                                     zoom = DOUBLE_TAP_ZOOM
                                     val center = Offset(size.width / 2f, size.height / 2f)
                                     pan = clampPan((center - at) * (zoom - 1f), zoom, size.width.toFloat(), size.height.toFloat())
@@ -417,16 +428,50 @@ internal fun VideoViewer(route: MediaViewer.Video, progress: () -> Float = { 1f 
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            fling.job?.cancel()
+                            fling.live = false
                             do {
                                 val event = awaitPointerEvent()
                                 // One finger only pans once zoomed in, so it doesn't take over other drags.
                                 if (event.changes.size > 1 || zoom > 1f) {
-                                    zoom = (zoom * event.calculateZoom()).coerceIn(1f, MAX_VIDEO_ZOOM)
-                                    pan = if (zoom <= 1f) Offset.Zero
-                                    else clampPan(pan + event.calculatePan(), zoom, size.width.toFloat(), size.height.toFloat())
+                                    val newZoom = (zoom * event.calculateZoom()).coerceIn(1f, MAX_VIDEO_ZOOM)
+                                    val delta = event.calculatePan()
+                                    if (newZoom <= 1f) {
+                                        fling.live = false
+                                        pan = Offset.Zero
+                                    } else {
+                                        if (!fling.live) {
+                                            fling.live = true
+                                            fling.tracker.resetTracking()
+                                            fling.travel = Offset.Zero
+                                        }
+                                        fling.travel += delta
+                                        fling.tracker.addPosition(SystemClock.uptimeMillis(), fling.travel)
+                                        val maxX = size.width.toFloat() * (newZoom - 1f) / 2f
+                                        val maxY = size.height.toFloat() * (newZoom - 1f) / 2f
+                                        pan = Offset(
+                                            rubberBand(pan.x, delta.x, maxX, stretch),
+                                            rubberBand(pan.y, delta.y, maxY, stretch),
+                                        )
+                                    }
+                                    zoom = newZoom
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
                             } while (event.changes.any { it.pressed })
+                            val flung = fling.live
+                            fling.live = false
+                            if (zoom <= 1f) {
+                                fling.job?.cancel()
+                                pan = Offset.Zero
+                            } else if (flung) {
+                                val v = fling.tracker.calculateVelocity()
+                                val maxX = size.width.toFloat() * (zoom - 1f) / 2f
+                                val maxY = size.height.toFloat() * (zoom - 1f) / 2f
+                                fling.job = flingScope.launch {
+                                    launch { glide(pan.x, v.x, maxX, decay) { pan = pan.copy(x = it) } }
+                                    launch { glide(pan.y, v.y, maxY, decay) { pan = pan.copy(y = it) } }
+                                }
+                            }
                         }
                     },
                 contentAlignment = Alignment.Center,

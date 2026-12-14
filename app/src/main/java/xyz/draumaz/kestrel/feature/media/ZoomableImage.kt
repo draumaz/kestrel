@@ -340,7 +340,7 @@ private enum class ScaleState {
 private fun Offset.isFiniteOffset() = x.isFinite() && y.isFinite()
 
 /** A pan gesture's travel and speed, and the glide that follows it (after Hearth's Cameras.kt). */
-private class PanFling {
+internal class PanFling {
     val tracker = VelocityTracker()
     var travel = Offset.Zero
     var live = false
@@ -351,7 +351,7 @@ private class PanFling {
  * One step of a pan along one axis: inside [limit] it follows the finger; pulled further past
  * the edge, it gives less and less, as Android's overscroll does.
  */
-private fun rubberBand(at: Float, delta: Float, limit: Float, stretch: Float): Float {
+internal fun rubberBand(at: Float, delta: Float, limit: Float, stretch: Float): Float {
     val over = abs(at) - limit
     val outward = delta != 0f && sign(delta) == sign(at)
     return if (over > 0f && outward) at + delta * 0.5f / (1f + over / stretch) else at + delta
@@ -362,7 +362,7 @@ private fun rubberBand(at: Float, delta: Float, limit: Float, stretch: Float): F
  * a decay on Android's scroll curve, and if that hits the edge, the speed it hit with throws the
  * picture a little past and springs it back.
  */
-private suspend fun glide(
+internal suspend fun glide(
     from: Float,
     velocity: Float,
     limit: Float,
