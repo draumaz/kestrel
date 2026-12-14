@@ -13,7 +13,10 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.OfflinePin
 import androidx.compose.material.icons.outlined.DynamicFeed
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import xyz.draumaz.kestrel.ui.keyTapHaptic
+import xyz.draumaz.kestrel.ui.pressScale
 import xyz.draumaz.kestrel.ui.subredditName
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.feature.feed.SectionHeader
@@ -968,15 +971,24 @@ private fun NavButton(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     val contentColor by animateColorAsState(if (selected) cs.onPrimary else cs.onSurfaceVariant, tween(250), label = "navFg")
     val pillColor by animateColorAsState(if (selected) cs.primary else cs.primary.copy(alpha = 0f), tween(250), label = "navBg")
     Row(
         modifier
+            // Pressed in while held, springing back out on release (after Sustenance's ExpressiveNav).
+            .pressScale(interactionSource)
             .height(48.dp)
             .clip(CircleShape)
             .background(pillColor)
             // A tab, for screen readers: "Inbox, tab, selected".
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                role = Role.Tab,
+                onClick = onClick,
+            )
             // The selected pill grows to fit its label with a little bounce.
             .animateContentSize(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))
             .padding(horizontal = if (selected && showLabel) 18.dp else 12.dp),

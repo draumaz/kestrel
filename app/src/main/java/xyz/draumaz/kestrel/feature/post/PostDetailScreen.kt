@@ -70,6 +70,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Immutable
 import xyz.draumaz.kestrel.ui.pageFill
+import androidx.compose.material3.ripple
+import xyz.draumaz.kestrel.ui.pressScale
 import xyz.draumaz.kestrel.ui.GlassDefaults
 import xyz.draumaz.kestrel.ui.GlassSupported
 import xyz.draumaz.kestrel.ui.glass
@@ -1247,13 +1249,21 @@ private fun ThreadToolbar(
 
     @Composable
     fun btn(icon: ImageVector, tip: String, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+        val interactionSource = remember { MutableInteractionSource() }
         IconTooltip(tip) {
             if (onLongClick != null) {
                 Box(
                     Modifier
+                        .pressScale(interactionSource)
                         .size(48.dp)
                         .clip(CircleShape)
-                        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onClickLabel = tip)
+                        .combinedClickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(),
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                            onClickLabel = tip,
+                        )
                         // No button role of its own: a tap buzzes like the IconButtons beside it.
                         .keyTapHaptic(),
                     contentAlignment = Alignment.Center,
@@ -1261,7 +1271,11 @@ private fun ThreadToolbar(
                     Icon(icon, tip, Modifier.size(24.dp), tint = on)
                 }
             } else {
-                IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) { Icon(icon, tip, Modifier.size(24.dp), tint = on) }
+                IconButton(
+                    onClick = onClick,
+                    interactionSource = interactionSource,
+                    modifier = Modifier.pressScale(interactionSource).size(48.dp),
+                ) { Icon(icon, tip, Modifier.size(24.dp), tint = on) }
             }
         }
     }
@@ -1304,12 +1318,20 @@ private fun ThreadToolbar(
                 btn(Icons.Rounded.KeyboardArrowUp, "Previous top-level comment", onClick = onPrevTop)
                 // The main action: a filled accent circle. Tap for next
                 // top-level comment, long-press for previous.
+                val nextPress = remember { MutableInteractionSource() }
                 Box(
                     Modifier
+                        .pressScale(nextPress)
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(cs.primary)
-                        .combinedClickable(onClick = onNext, onLongClick = onPrev, onClickLabel = "Next top-level comment")
+                        .combinedClickable(
+                            interactionSource = nextPress,
+                            indication = ripple(),
+                            onClick = onNext,
+                            onLongClick = onPrev,
+                            onClickLabel = "Next top-level comment",
+                        )
                         .keyTapHaptic(), // as its ↑ partner does
                     contentAlignment = Alignment.Center,
                 ) {
