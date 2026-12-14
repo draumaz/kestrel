@@ -13,7 +13,12 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -467,7 +472,40 @@ fun SearchScreen(subreddit: String?, query: String?, sort: String? = null, time:
         },
         containerColor = cs.surface,
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+        val hapticView = LocalView.current
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val swipeTabs = if (!restricted && !results) {
+            Modifier.pointerInput(tabs.size, rtl) {
+                val threshold = 40.dp.toPx()
+                var total = 0f
+                var switched = false
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f; switched = false },
+                    onDragEnd = { total = 0f; switched = false },
+                    onDragCancel = { total = 0f; switched = false },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (switched) return@detectHorizontalDragGestures
+                        total += if (rtl) -dragAmount else dragAmount
+                        if (total <= -threshold) {
+                            val next = (picked + 1).coerceAtMost(tabs.lastIndex)
+                            if (next != picked) {
+                                picked = next
+                                Haptics.tap(hapticView)
+                            }
+                            switched = true
+                        } else if (total >= threshold) {
+                            val prev = (picked - 1).coerceAtLeast(0)
+                            if (prev != picked) {
+                                picked = prev
+                                Haptics.tap(hapticView)
+                            }
+                            switched = true
+                        }
+                    },
+                )
+            }
+        } else Modifier
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).then(swipeTabs)) {
             when {
                 state.error != null -> ErrorView(state.error, onRetry = { vm.search(state.query, saveRecent = false) })
                 // One grouped container, as Recent and Saved (#290).

@@ -966,6 +966,9 @@ private fun FeedChips(
     onDigest: ((Boolean) -> Unit)? = null, // null without the Digest chip
 ) {
     val scope = rememberCoroutineScope()
+    val latestOnPick by rememberUpdatedState(onPick)
+    val latestDigest by rememberUpdatedState(digest)
+    val latestOnDigest by rememberUpdatedState(onDigest)
     // The feed under the Digest, when that's showing.
     val feed = when {
         redditHome -> FeedChoice.Home
@@ -1043,9 +1046,12 @@ private fun FeedChips(
                     FeedChoice.Blend -> pick(chip, changed = chip != feed) { onBlend?.invoke() }
                     FeedChoice.Home -> pick(chip, changed = chip != feed) { onRedditHome?.invoke() }
                     is FeedChoice.Sort -> if (chip.sort.needsTime) {
-                        scope.launch {
+                        // Launch on app.scope so the Top timeframe sheet stays open even if the
+                        // subreddit finishes loading and swaps this FeedChips out of composition.
+                        app.scope.launch {
                             val t = pickTopTime(time) ?: return@launch
-                            pick(chip, t, changed = chip != feed || t != time) { onPick(chip.sort, t) }
+                            if (latestDigest) latestOnDigest?.invoke(false)
+                            latestOnPick(chip.sort, t)
                         }
                     } else {
                         pick(chip, changed = chip != feed) { onPick(chip.sort, null) }

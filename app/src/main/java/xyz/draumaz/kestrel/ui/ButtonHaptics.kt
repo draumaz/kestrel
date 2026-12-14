@@ -124,6 +124,7 @@ object ButtonHaptics {
                         // The tap reaches Compose right after this, so state (a switch's) is still the old one.
                         for (root in roots.asReversed()) {
                             val view = root.view
+                            if (!view.isAttachedToWindow || !view.isShown) continue
                             val at = IntArray(2).also(view::getLocationOnScreen)
                             val x = e.rawX - at[0]
                             val y = e.rawY - at[1]
@@ -139,23 +140,31 @@ object ButtonHaptics {
 
         /** The haptic for the topmost clickable under (x, y), or null when it isn't a button. */
         private fun feedbackFor(root: ViewRootForTest, x: Float, y: Float): Int? {
-            val node = topmostClickable(root.semanticsOwner.unmergedRootSemanticsNode, Offset(x, y)) ?: return null
+            val (node, inheritedKeyTap) = topmostClickable(root.semanticsOwner.unmergedRootSemanticsNode, Offset(x, y)) ?: return null
             val c = node.config
             if (SemanticsProperties.Disabled in c) return null
-            if (KeyTap in c) return HapticFeedbackConstants.VIRTUAL_KEY
+            if (inheritedKeyTap || KeyTap in c) return HapticFeedbackConstants.VIRTUAL_KEY
             val role = c.getOrNull(SemanticsProperties.Role) ?: return null
             if (role !in ROLES) return null
             return HapticFeedbackConstants.VIRTUAL_KEY
         }
 
         /**
-         * Pre-order walk keeping the last clickable node whose touch bounds hold
-         * the point: later nodes draw on top, and a button inside a clickable
-         * card comes after the card, so the button wins.
+         * Pre-order walk keeping the last *placed, visible* clickable node whose touch bounds hold
+         * the point: later nodes draw on top, and a button inside a clickable card comes after the
+         * card, so the button wins. Unplaced subtrees (e.g. inactive tabs in KeepAliveTabs or
+         * exiting NavHost screens) are skipped so their stale bounds can't occlude the active UI.
          */
-        private fun topmostClickable(node: SemanticsNode, at: Offset): SemanticsNode? {
-            var hit: SemanticsNode? = if (SemanticsActions.OnClick in node.config && node.touchBoundsInRoot.contains(at)) node else null
-            for (child in node.children) topmostClickable(child, at)?.let { hit = it }
+        private fun topmostClickable(
+            node: SemanticsNode,
+            at: Offset,
+            inheritedKeyTap: Boolean = false,
+        ): Pair<SemanticsNode, Boolean>? {
+            if (!node.layoutInfo.isPlaced) return null
+            val keyTap = inheritedKeyTap || KeyTap in node.config
+            var hit: Pair<SemanticsNode, Boolean>? =
+                if (SemanticsActions.OnClick in node.config && node.touchBoundsInRoot.contains(at)) node to keyTap else null
+            for (child in node.children) topmostClickable(child, at, keyTap)?.let { hit = it }
             return hit
         }
     }

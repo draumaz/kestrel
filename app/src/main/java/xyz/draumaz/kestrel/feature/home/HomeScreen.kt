@@ -296,7 +296,7 @@ fun HomeScreen() {
     // predictive back-to-home animation (#230).
     val backLeaves by remember {
         derivedStateOf {
-            settings.backLeavesApp && !drawer.isOpen && index == 0 && (scrollConnection.nearTop() || !settings.backScrollsToTop)
+            nav.returnSubreddit == null && settings.backLeavesApp && !drawer.isOpen && index == 0 && (scrollConnection.nearTop() || !settings.backScrollsToTop)
         }
     }
     // When Back returns to Posts from another tab, a back swipe previews it (#332): the tab
@@ -304,15 +304,20 @@ fun HomeScreen() {
     // preview; letting go switches, cancelling brings the tab back.
     val tabBack = remember { Animatable(0f) }
     PredictiveBackHandler(enabled = !backLeaves) { events ->
-        val toPosts = !drawer.isOpen && index != 0 && (!sideBar || scrollConnection.nearTop())
+        val toPosts = nav.returnSubreddit == null && !drawer.isOpen && index != 0 && (!sideBar || scrollConnection.nearTop())
         try {
             events.collect { if (toPosts) tabBack.snapTo(it.progress) }
         } catch (e: CancellationException) {
             if (toPosts) shellScope.launch { tabBack.animateTo(0f) }
             throw e
         }
+        val returnSub = nav.returnSubreddit
         if (drawer.isOpen) {
             shellScope.launch { drawer.close() }
+        } else if (returnSub != null) {
+            // Came here from a subreddit via the floating nav pill: Back returns to that subreddit.
+            nav.returnSubreddit = null
+            nav.openSubreddit(returnSub)
         } else if (sideBar) {
             if (!scrollConnection.nearTop() && (index != 0 || app.settings.value.backScrollsToTop)) {
                 if (index == 0) app.feed.frontpageBackSignal.value++ else app.feed.tabReselect(index).value++
@@ -446,13 +451,16 @@ private fun LiftSnackbars(on: Boolean) {
  * can sit above it ([aboveFloatingNav]).
  */
 @Composable
-fun FloatingNavOver(content: @Composable () -> Unit) {
+fun FloatingNavOver(subreddit: String? = null, content: @Composable () -> Unit) {
     val nav = LocalNavigator.current
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val bottomBar = settings.navStyle != 1
     // Anchored outside NavHost (NavDock) so the pill stays put across Home ↔ Subreddit.
     val dock = LocalNavDock.current?.takeIf { bottomBar }
     val navHere = bottomBar && (dock == null || !dock.external)
+    val onPick: (Int) -> Unit = remember(nav, subreddit) {
+        if (subreddit != null) ({ i -> nav.openTabFromSubreddit(i, subreddit) }) else nav::openTabFromSideBar
+    }
     LiftSnackbars(navHere)
     // The pill is pinned here too; its buttons just lift above it.
     CompositionLocalProvider(LocalFloatingNav provides navHere) {
@@ -472,7 +480,7 @@ fun FloatingNavOver(content: @Composable () -> Unit) {
                             inboxInProfile = settings.inboxInProfile,
                             showLabels = settings.navLabels,
                             outline = settings.navOutline,
-                            onSelected = nav::openTabFromSideBar,
+                            onSelected = onPick,
                         ),
                     )
                 } else {
@@ -485,7 +493,7 @@ fun FloatingNavOver(content: @Composable () -> Unit) {
                         showLabels = settings.navLabels,
                         outline = settings.navOutline,
                         modifier = Modifier.align(Alignment.BottomCenter),
-                        onSelected = nav::openTabFromSideBar,
+                        onSelected = onPick,
                     )
                 }
             }

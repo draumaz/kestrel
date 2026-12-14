@@ -79,8 +79,18 @@ class AppNavigator(
         set(value) { parent?.let { it.threadPaneActive = value } ?: run { threadActive = value } }
     private var threadActive by mutableStateOf(false)
 
+    /**
+     * Subreddit the user left by tapping the floating nav pill: a Back gesture on Home returns
+     * straight to it instead of dropping them on Frontpage. Cleared on any other navigation.
+     */
+    var returnSubreddit: String?
+        get() = parent?.returnSubreddit ?: returnSub
+        set(value) { parent?.let { it.returnSubreddit = value } ?: run { returnSub = value } }
+    private var returnSub by mutableStateOf<String?>(null)
+
     /** Opens a screen; an open media viewer would hide it, so it's closed first. */
     fun push(route: Route) {
+        if (parent == null && route !is Route.Post) returnSubreddit = null
         viewers.clear()
         val detail = detail
         when {
@@ -110,6 +120,7 @@ class AppNavigator(
      */
     fun openFromSideBar(route: Route) {
         parent?.let { return it.openFromSideBar(route) }
+        returnSubreddit = null
         viewers.clear()
         app.feed.openTab.value = 0
         controller.navigate(route) { popUpTo<Route.Home>() }
@@ -119,6 +130,18 @@ class AppNavigator(
     /** A tab picked in the side bar of a page it opened: back to the home shell, on that tab. */
     fun openTabFromSideBar(index: Int) {
         parent?.let { return it.openTabFromSideBar(index) }
+        returnSubreddit = null
+        app.feed.openTab.value = index
+        controller.popBackStack<Route.Home>(inclusive = false)
+    }
+
+    /**
+     * A tab picked in the floating nav pill while inside [subreddit]: switches to Home on [index]
+     * while remembering [subreddit] so Back returns there instead of dumping to Frontpage.
+     */
+    fun openTabFromSubreddit(index: Int, subreddit: String) {
+        parent?.let { return it.openTabFromSubreddit(index, subreddit) }
+        returnSubreddit = subreddit
         app.feed.openTab.value = index
         controller.popBackStack<Route.Home>(inclusive = false)
     }
@@ -126,6 +149,7 @@ class AppNavigator(
     /** Clears the back stack and shows [route] (login ↔ home). */
     fun resetTo(route: Route) {
         parent?.let { return it.resetTo(route) }
+        returnSubreddit = null
         viewers.clear()
         controller.navigate(route) {
             popUpTo(0) { inclusive = true }

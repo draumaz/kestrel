@@ -1,8 +1,17 @@
 package xyz.draumaz.kestrel.feature.media
 
 import xyz.draumaz.kestrel.ui.Loading
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.Job
+import kotlin.math.sign
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -112,12 +121,22 @@ internal fun ZoomableImage(
         return raw.coerceIn(1f, maxScale())
     }
 
-    fun clamp(o: Offset, s: Float): Offset {
+    fun panLimit(s: Float = scale): Offset {
         val f = fitted()
-        val mx = max((f.width * s - container.width) / 2f, 0f)
-        val my = max((f.height * s - container.height) / 2f, 0f)
-        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+        return Offset(
+            max((f.width * s - container.width) / 2f, 0f),
+            max((f.height * s - container.height) / 2f, 0f),
+        )
     }
+
+    fun clamp(o: Offset, s: Float): Offset {
+        val lim = panLimit(s)
+        return Offset(o.x.coerceIn(-lim.x, lim.x), o.y.coerceIn(-lim.y, lim.y))
+    }
+
+    val fling = remember(url) { PanFling() }
+    val decay = rememberSplineBasedDecay<Float>()
+    val stretch = with(LocalDensity.current) { 90.dp.toPx() }
 
     // Offset that keeps the content point under [p] fixed while scaling to [s].
     fun offsetFor(p: Offset, from: Float, to: Float, current: Offset): Offset {
@@ -157,6 +176,7 @@ internal fun ZoomableImage(
                         val dy = change.position.y - anchor.y
                         if (!sliding && abs(dy) > slop) sliding = true
                         if (sliding) {
+                            fling.job?.cancel()
                             change.consume()
                             val newScale = (startScale * 2f.pow(dy / perDoubling)).coerceIn(1f, maxScale())
                             offset = clamp(offsetFor(anchor, scale, newScale, offset), newScale)
@@ -200,6 +220,7 @@ internal fun ZoomableImage(
                     val toScale = nextScale
                     // PhotoView re-centres on every scale-state change.
                     val toOffset = Offset.Zero
+                    fling.job?.cancel()
                     scope.launch {
                         animate(0f, 1f, animationSpec = tween(220)) { t, _ ->
                             scale = fromScale + (toScale - fromScale) * t
@@ -211,6 +232,9 @@ internal fun ZoomableImage(
             .pointerInput(url) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    fling.job?.cancel()
+                    fling.live = false
+                    var handedToPager = false
                     do {
                         val event = awaitPointerEvent()
                         if (event.changes.any { it.isConsumed }) break
@@ -220,21 +244,53 @@ internal fun ZoomableImage(
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
                             val newScale = (scale * zoom).coerceIn(1f, maxScale())
-                            val raw = (if (centroid.isFiniteOffset()) offsetFor(centroid, scale, newScale, offset) else offset) + pan
-                            val clamped = clamp(raw, newScale)
+                            val base = if (centroid.isFiniteOffset()) offsetFor(centroid, scale, newScale, offset) else offset
+                            val lim = panLimit(newScale)
+                            val raw = base + pan
+                            val clamped = Offset(raw.x.coerceIn(-lim.x, lim.x), raw.y.coerceIn(-lim.y, lim.y))
                             // A one-finger horizontal pan pushing past the edge: let the pager page.
                             val atEdge = pressed == 1 && zoom == 1f && abs(pan.x) > abs(pan.y) &&
-                                abs(clamped.x - raw.x) > 0.5f
+                                abs(clamped.x - raw.x) > 0.5f && abs(offset.x) >= lim.x - 0.5f
+                            if (atEdge) {
+                                handedToPager = true
+                            } else {
+                                if (!fling.live) {
+                                    fling.live = true
+                                    fling.tracker.resetTracking()
+                                    fling.travel = Offset.Zero
+                                }
+                                fling.travel += pan
+                                fling.tracker.addPosition(SystemClock.uptimeMillis(), fling.travel)
+                            }
                             if (zoom != 1f) scaleState = ScaleState.Zoomed
                             scale = newScale
-                            offset = clamped
+                            offset = if (atEdge) {
+                                clamped
+                            } else {
+                                Offset(
+                                    rubberBand(base.x, pan.x, lim.x, stretch),
+                                    rubberBand(base.y, pan.y, lim.y, stretch),
+                                )
+                            }
                             if (!atEdge) event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
+                    val flung = fling.live && !handedToPager
+                    fling.live = false
                     if (scale < 1.02f) {
+                        fling.job?.cancel()
                         scale = 1f
                         offset = Offset.Zero
                         scaleState = ScaleState.Initial
+                    } else if (flung) {
+                        // Let go mid-swipe and the picture glides on as a scroll does (after Hearth's
+                        // camera pan), slowing on Android's fling curve and bouncing gently off edges.
+                        val v = fling.tracker.calculateVelocity()
+                        val lim = panLimit(scale)
+                        fling.job = scope.launch {
+                            launch { glide(offset.x, v.x, lim.x, decay) { offset = offset.copy(x = it) } }
+                            launch { glide(offset.y, v.y, lim.y, decay) { offset = offset.copy(y = it) } }
+                        }
                     }
                 }
             },
@@ -282,3 +338,49 @@ private enum class ScaleState {
 }
 
 private fun Offset.isFiniteOffset() = x.isFinite() && y.isFinite()
+
+/** A pan gesture's travel and speed, and the glide that follows it (after Hearth's Cameras.kt). */
+private class PanFling {
+    val tracker = VelocityTracker()
+    var travel = Offset.Zero
+    var live = false
+    var job: Job? = null
+}
+
+/**
+ * One step of a pan along one axis: inside [limit] it follows the finger; pulled further past
+ * the edge, it gives less and less, as Android's overscroll does.
+ */
+private fun rubberBand(at: Float, delta: Float, limit: Float, stretch: Float): Float {
+    val over = abs(at) - limit
+    val outward = delta != 0f && sign(delta) == sign(at)
+    return if (over > 0f && outward) at + delta * 0.5f / (1f + over / stretch) else at + delta
+}
+
+/**
+ * Carries a released pan on along one axis: from past the edge, a spring back to it; otherwise
+ * a decay on Android's scroll curve, and if that hits the edge, the speed it hit with throws the
+ * picture a little past and springs it back.
+ */
+private suspend fun glide(
+    from: Float,
+    velocity: Float,
+    limit: Float,
+    decay: DecayAnimationSpec<Float>,
+    set: (Float) -> Unit,
+) {
+    val a = Animatable(from)
+    val bounce = spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
+    if (abs(from) > limit) {
+        a.animateTo(from.coerceIn(-limit, limit), bounce, initialVelocity = velocity * 0.4f) { set(value) }
+        return
+    }
+    if (abs(velocity) < 50f) return
+    a.updateBounds(-limit, limit)
+    val r = a.animateDecay(velocity, decay) { set(value) }
+    if (r.endReason == AnimationEndReason.BoundReached) {
+        val hit = r.endState.velocity.coerceIn(-3000f, 3000f) * 0.45f
+        a.updateBounds(null, null)
+        a.animateTo(a.value, bounce, initialVelocity = hit) { set(value) }
+    }
+}
