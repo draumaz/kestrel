@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.feed
 
 import xyz.draumaz.kestrel.ui.appendName
@@ -530,14 +532,14 @@ private val TitleLineHeight = 1.25.em
 @Composable
 private fun LargeCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val cs = MaterialTheme.colorScheme
-    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
+    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(32.dp)), glow = glow) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 6.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(10.dp))
             ScaledText(TextKind.TITLE) { Text(
                 p.title,
                 Modifier.readDim(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
             ) }
             ArrivingFlair(p, s) {
                 Spacer(Modifier.height(8.dp))
@@ -571,14 +573,14 @@ private fun LargeCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow:
 @Composable
 private fun CardsCard(p: Post, a: PostActions, s: Settings, dim: Modifier, glow: Color?) {
     val cs = MaterialTheme.colorScheme
-    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(28.dp)), glow = glow) {
+    BloomCard(dim.keyTapHaptic(), onClick = a::openDetail, onLongClick = a::tune, shape = RoundedCornerShape(corner(32.dp)), glow = glow) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 6.dp)) {
             Header(p, a, s)
             Spacer(Modifier.height(10.dp))
             ScaledText(TextKind.TITLE) { Text(
                 p.title,
                 Modifier.readDim(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(fontWeight = postTitleWeight(s.postTitleWeight, FontWeight.Bold), lineHeight = TitleLineHeight),
             ) }
             ArrivingFlair(p, s) {
                 Spacer(Modifier.height(8.dp))

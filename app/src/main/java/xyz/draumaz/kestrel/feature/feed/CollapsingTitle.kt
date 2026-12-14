@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.feed
 
 import androidx.compose.animation.core.Spring
@@ -238,9 +240,9 @@ fun CollapsingTitleBar(
             if (onTitleClick == null) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontSize = 32.sp,
-                    lineHeight = 40.sp,
+                    style = MaterialTheme.typography.displaySmallEmphasized,
+                    fontSize = 36.sp,
+                    lineHeight = 42.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -249,21 +251,21 @@ fun CollapsingTitleBar(
                 // The title with a ▾, as Profile's name (#144): it opens the picker.
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(onClickLabel = "Choose what Home shows", onClick = onTitleClick),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         title,
                         Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontSize = 32.sp,
-                        lineHeight = 40.sp,
+                        style = MaterialTheme.typography.displaySmallEmphasized,
+                        fontSize = 36.sp,
+                        lineHeight = 42.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(32.dp), tint = cs.onSurfaceVariant)
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(34.dp), tint = cs.primary)
                 }
             }
             if (subtitle != null) {

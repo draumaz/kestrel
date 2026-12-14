@@ -4,6 +4,9 @@ package xyz.draumaz.kestrel.feature.settings
 
 import xyz.draumaz.kestrel.feature.feed.FeedChip
 import xyz.draumaz.kestrel.feature.feed.MenuGroup
+import xyz.draumaz.kestrel.ui.ExpressiveShapes
+import xyz.draumaz.kestrel.ui.ShapeBadge
+import xyz.draumaz.kestrel.ui.expressiveContainerPair
 import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.material3.ButtonDefaults
@@ -81,12 +84,11 @@ import kotlinx.coroutines.launch
 /** A primary-coloured section header ("Appearance", "Feed", …). */
 @Composable
 internal fun SectionHeader(title: String, subtitle: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = if (subtitle == null) 16.dp else 18.dp, end = 16.dp, bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = if (subtitle == null) 18.dp else 20.dp, end = 16.dp, bottom = 6.dp)) {
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.labelLargeEmphasized,
             color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
         )
         if (subtitle != null) {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -117,12 +119,15 @@ internal fun SettingTile(
         colors = clearItem,
         leadingContent = when {
             leading != null -> leading
-            icon != null -> ({ Icon(icon, null, tint = iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant) })
-            leadingSpacer -> ({ Spacer(Modifier.size(24.dp)) })
+            icon != null -> ({
+                val (bg, fg) = if (iconTint != null) iconTint.copy(alpha = 0.16f) to iconTint else expressiveContainerPair(title)
+                ShapeBadge(icon, ExpressiveShapes.forKey(title), size = 38.dp, container = bg, content = fg)
+            })
+            leadingSpacer -> ({ Spacer(Modifier.size(38.dp)) })
             else -> null
         },
-        content = { Text(title, color = titleColor ?: Color.Unspecified) },
-        supportingContent = subtitle?.let { { Text(it) } },
+        content = { Text(title, style = MaterialTheme.typography.titleMediumEmphasized, color = titleColor ?: Color.Unspecified) },
+        supportingContent = subtitle?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
         trailingContent = trailing,
     )
 }
@@ -145,9 +150,21 @@ internal fun SwitchTile(
             .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onChange?.invoke(it) }
             .alpha(if (enabled) 1f else 0.38f),
         colors = clearItem,
-        leadingContent = icon?.let { { Icon(it, null, tint = accent ?: MaterialTheme.colorScheme.onSurfaceVariant) } },
-        content = { Text(title, color = accent ?: Color.Unspecified, fontWeight = titleWeight) },
-        supportingContent = subtitle?.let { { Text(it, color = accent ?: Color.Unspecified) } },
+        leadingContent = icon?.let {
+            {
+                val (bg, fg) = if (accent != null) accent.copy(alpha = 0.16f) to accent else expressiveContainerPair(title)
+                ShapeBadge(it, ExpressiveShapes.forKey(title), size = 38.dp, container = bg, content = fg)
+            }
+        },
+        content = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = accent ?: Color.Unspecified,
+                fontWeight = titleWeight,
+            )
+        },
+        supportingContent = subtitle?.let { { Text(it, style = MaterialTheme.typography.bodySmall, color = accent ?: Color.Unspecified) } },
         trailingContent = {
             Switch(
                 checked = checked,

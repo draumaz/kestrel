@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.feed
 
 import xyz.draumaz.kestrel.ui.pressMorphCorner
@@ -104,10 +106,10 @@ import kotlinx.coroutines.delay
 // (the Flutter theme's component overrides: framed filled cards radius 28,
 // stadium chips/buttons, pill search fields, flat surface app bars).
 
-val BloomCardShape = RoundedCornerShape(28.dp)
+val BloomCardShape = RoundedCornerShape(32.dp)
 
 /**
- * A Bloom card: filled `surfaceContainerLow`, radius 28, no elevation, with
+ * An Expressive Bloom card: filled `surfaceContainer`, radius 32, no elevation, with
  * optional tap / long-press (the whole card is the ink target).
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -117,7 +119,7 @@ fun BloomCard(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     shape: RoundedCornerShape = BloomCardShape,
-    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer,
     // Your vote's glow from the top end corner (#173), as on comments.
     glow: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -337,14 +339,14 @@ fun LetterAvatar(
 }
 
 /** Primary-coloured section label ("Favorites", "Custom feeds", …). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         title,
         modifier,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.labelLargeEmphasized,
         color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
     )
 }
 
@@ -588,7 +590,7 @@ private fun BarSearchRow(search: BarSearch, collapsing: Boolean, full: Boolean) 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BloomTopBarRow(
     title: String,
@@ -615,8 +617,7 @@ private fun BloomTopBarRow(
             if (titleContent != null) titleContent()
             else Text(
                 title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -740,7 +741,7 @@ fun Tile(
             Spacer(Modifier.width(16.dp))
         }
         Column(Modifier.weight(1f)) {
-            ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface)) { title() }
+            ProvideTextStyle(MaterialTheme.typography.titleMediumEmphasized.copy(color = cs.onSurface)) { title() }
             if (subtitle != null) {
                 ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(color = cs.onSurfaceVariant)) { subtitle() }
             }

@@ -136,6 +136,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -166,6 +167,7 @@ import xyz.draumaz.kestrel.ui.LocalPaneSplit
 import xyz.draumaz.kestrel.ui.LocalNavDock
 import xyz.draumaz.kestrel.ui.NavDock
 import xyz.draumaz.kestrel.ui.LocalOpenThread
+import xyz.draumaz.kestrel.ui.MorphingBlob
 import xyz.draumaz.kestrel.ui.PaneSplit
 import xyz.draumaz.kestrel.feature.home.LocalFloatingNav
 import xyz.draumaz.kestrel.ui.SplitPaneHandle
@@ -770,23 +772,28 @@ private fun ThreadPane(
     }
 }
 
-/** The thread pane at rest: the mark, and where threads will open. */
+/** The thread pane at rest: the mark over a morphing expressive shape, and where threads will open. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NoThreadPage() {
     val settings by app.settings.state.collectAsStateWithLifecycle()
+    val cs = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize().systemBarsPadding().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        AppIconPreview(AppIcon.parse(settings.appIcon), 72.dp, Modifier.alpha(0.9f))
-        Spacer(Modifier.height(20.dp))
-        Text("No thread open", style = MaterialTheme.typography.titleLarge)
+        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+            MorphingBlob(cs.primaryContainer.copy(alpha = 0.65f), Modifier.fillMaxSize())
+            AppIconPreview(AppIcon.parse(settings.appIcon), 72.dp, Modifier.alpha(0.95f))
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("No thread open", style = MaterialTheme.typography.headlineSmallEmphasized)
         Spacer(Modifier.height(6.dp))
         Text(
             "Posts you open will show up here.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
     }

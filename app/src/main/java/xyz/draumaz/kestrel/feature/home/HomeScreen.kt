@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.home
 
 import androidx.compose.ui.platform.LocalDensity
@@ -995,7 +997,7 @@ private fun NavButton(
         }
         if (selected && showLabel) {
             Spacer(Modifier.width(8.dp))
-            Text(item.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = contentColor, maxLines = 1)
+            Text(item.label, style = MaterialTheme.typography.labelLargeEmphasized, color = contentColor, maxLines = 1)
         }
     }
 }

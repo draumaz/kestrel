@@ -1,4 +1,10 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.feed
+
+import xyz.draumaz.kestrel.ui.ExpressiveShapes
+import xyz.draumaz.kestrel.ui.ShapeBadge
+import xyz.draumaz.kestrel.ui.expressiveContainerPair
 
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -78,9 +84,8 @@ class MenuGroupScope internal constructor() {
 fun MenuLabel(text: String) {
     Text(
         text,
-        Modifier.padding(start = 22.dp, top = 4.dp, end = 22.dp, bottom = 8.dp),
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
+        Modifier.padding(start = 22.dp, top = 6.dp, end = 22.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.labelLargeEmphasized,
         color = MaterialTheme.colorScheme.primary,
     )
 }
@@ -99,26 +104,25 @@ fun MenuGroup(build: MenuGroupScope.() -> Unit) {
 private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
     val cs = MaterialTheme.colorScheme
     val on = e.selected == true
-    // The pick morphs into a pill: its corners round out and its colour fills in.
-    val topTo by animateDpAsState(if (on) 28.dp else if (first) 20.dp else 4.dp, label = "menuTop")
-    val bottomTo by animateDpAsState(if (on) 28.dp else if (last) 20.dp else 4.dp, label = "menuBottom")
+    // Connected expressive group corners: 24dp outer, 6dp inner, morphing to 28dp pill when picked.
+    val topTo by animateDpAsState(if (on) 28.dp else if (first) 24.dp else 6.dp, label = "menuTop")
+    val bottomTo by animateDpAsState(if (on) 28.dp else if (last) 24.dp else 6.dp, label = "menuBottom")
     // Pressed, the inner corners round out like the menu's outer ones (#392).
     val press = remember { MutableInteractionSource() }
-    val pressed = pressMorphCorner(press, rest = 4.dp, pressed = 20.dp)
+    val pressed = pressMorphCorner(press, rest = 6.dp, pressed = 20.dp)
     val top = maxOf(topTo, pressed)
     val bottom = maxOf(bottomTo, pressed)
-    val bg by animateColorAsState(if (on) cs.secondaryContainer else cs.surfaceContainerHigh, label = "menuBg")
+    val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainer, label = "menuBg")
     val fg = when {
-        on -> cs.onSecondaryContainer
+        on -> cs.onPrimaryContainer
         e.danger -> cs.error
         else -> cs.onSurface
     }
-    val tint = if (on || e.danger) fg else cs.onSurfaceVariant
     val click = e.onClick
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .watchPress(press)
             .clip(RoundedCornerShape(top, top, bottom, bottom))
             .background(bg)
@@ -129,15 +133,24 @@ private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
                     else -> Modifier.clickable(onClick = click)
                 },
             )
-            .padding(start = 16.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
+            .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (e.leading != null) e.leading.invoke() else if (e.icon != null) Icon(e.icon, null, tint = tint)
+        if (e.leading != null) {
+            e.leading.invoke()
+        } else if (e.icon != null) {
+            val (badgeBg, badgeFg) = when {
+                on -> cs.primary to cs.onPrimary
+                e.danger -> cs.errorContainer to cs.onErrorContainer
+                else -> expressiveContainerPair(e.title)
+            }
+            ShapeBadge(e.icon, ExpressiveShapes.forKey(e.title), size = 38.dp, container = badgeBg, content = badgeFg)
+        }
         Column(Modifier.weight(1f)) {
-            if (e.titleContent != null) e.titleContent.invoke() else Text(e.title, color = fg, style = MaterialTheme.typography.bodyLarge)
+            if (e.titleContent != null) e.titleContent.invoke() else Text(e.title, color = fg, style = MaterialTheme.typography.titleMediumEmphasized)
             if (e.subtitle != null) {
-                Text(e.subtitle, color = if (on) fg else cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text(e.subtitle, color = if (on) fg.copy(alpha = 0.85f) else cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (e.trailing != null) e.trailing.invoke() else if (on) Icon(Icons.Rounded.Check, "Selected", tint = fg)

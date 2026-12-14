@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package xyz.draumaz.kestrel.feature.post
 
 import xyz.draumaz.kestrel.ui.keyTapHaptic
@@ -1434,8 +1436,8 @@ private fun PostHeader(post: Post, fresh: Boolean, translate: (@Composable (Dp) 
         }
         Spacer(Modifier.height(12.dp))
         // Settings › Post page title (#342) on top of the titles' size.
-        val titleStyle = MaterialTheme.typography.titleLarge
-        ScaledText(TextKind.TITLE) { Text(p.title, style = titleStyle.copy(fontSize = titleStyle.fontSize * settings.postPageTitleTextScale.toFloat(), fontWeight = postTitleWeight(settings.postTitleWeight, FontWeight.Bold), lineHeight = 1.3.em)) }
+        val titleStyle = MaterialTheme.typography.headlineSmallEmphasized
+        ScaledText(TextKind.TITLE) { Text(p.title, style = titleStyle.copy(fontSize = titleStyle.fontSize * settings.postPageTitleTextScale.toFloat(), fontWeight = postTitleWeight(settings.postTitleWeight, FontWeight.Bold), lineHeight = 1.25.em)) }
         // Settings › Post flair off (#359): none on the post page either.
         p.linkFlair?.takeIf { settings.postFlairs }?.let {
             Spacer(Modifier.height(8.dp))

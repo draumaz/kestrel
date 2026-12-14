@@ -1,5 +1,16 @@
 package xyz.draumaz.kestrel.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
+import com.materialkolor.palettes.TonalPalette
+import kotlin.math.max
+import kotlin.math.min
 import xyz.draumaz.kestrel.settings.PaletteStyle
 import com.materialkolor.scheme.SchemeMonochrome
 import com.materialkolor.scheme.SchemeNeutral
@@ -114,12 +125,14 @@ object AppTheme {
     val voteLight = VoteColors(up = Color(0xFFD93900), down = Color(0xFF605BFF))
     val voteDark = VoteColors(up = Color(0xFFFF7E54), down = Color(0xFFBFC0FF))
 
-    /** Flutter's ColorScheme.fromSeed (Material's tonal-spot scheme), or another of Material's palette styles (#114). */
-    fun fromSeed(seed: Color, dark: Boolean, style: PaletteStyle = PaletteStyle.TONAL_SPOT): ColorScheme {
+    /**
+     * Material 3 Expressive (2025 spec) ColorScheme from a seed, with vivid chroma preservation
+     * (after expressive-weather's SchemeGen) so saturated seeds stay bold and punchy.
+     */
+    fun fromSeed(seed: Color, dark: Boolean, style: PaletteStyle = PaletteStyle.EXPRESSIVE): ColorScheme {
         val hct = Hct.fromInt(seed.toArgbInt())
-        // materialkolor 6 defaults to SPEC_2025; keep 2021 so palettes match Flutter's fromSeed.
-        val spec = ColorSpec.SpecVersion.SPEC_2021
-        val s: DynamicScheme = when (style) {
+        val spec = ColorSpec.SpecVersion.SPEC_2025
+        val base: DynamicScheme = when (style) {
             PaletteStyle.TONAL_SPOT -> SchemeTonalSpot(hct, dark, 0.0, spec)
             PaletteStyle.EXPRESSIVE -> SchemeExpressive(hct, dark, 0.0, spec)
             PaletteStyle.VIBRANT -> SchemeVibrant(hct, dark, 0.0, spec)
@@ -128,28 +141,75 @@ object AppTheme {
             PaletteStyle.NEUTRAL -> SchemeNeutral(hct, dark, 0.0, spec)
             PaletteStyle.MONOCHROME -> SchemeMonochrome(hct, dark, 0.0, spec)
         }
+        val boostedChroma = when (style) {
+            PaletteStyle.TONAL_SPOT -> if (hct.chroma < 12.0) hct.chroma + 6.0 else max(36.0, min(hct.chroma, 60.0))
+            PaletteStyle.EXPRESSIVE -> if (hct.chroma < 12.0) hct.chroma + 6.0 else max(54.0, min(hct.chroma, 76.0))
+            PaletteStyle.VIBRANT -> if (hct.chroma < 12.0) hct.chroma + 6.0 else max(74.0, min(hct.chroma, 96.0))
+            else -> null
+        }
+        val s = if (boostedChroma != null) {
+            DynamicScheme(
+                sourceColorHct = hct,
+                variant = base.variant,
+                isDark = dark,
+                contrastLevel = 0.0,
+                primaryPalette = TonalPalette.fromHueAndChroma(base.primaryPalette.hue, boostedChroma),
+                secondaryPalette = base.secondaryPalette,
+                tertiaryPalette = base.tertiaryPalette,
+                neutralPalette = base.neutralPalette,
+                neutralVariantPalette = base.neutralVariantPalette,
+                platform = DynamicScheme.Platform.PHONE,
+                specVersion = spec,
+                errorPalette = base.errorPalette,
+            )
+        } else base
         fun c(argb: Int) = Color(argb)
-        val base = if (dark) darkColorScheme() else lightColorScheme()
-        return base.copy(
+        val built = ColorScheme(
             primary = c(s.primary), onPrimary = c(s.onPrimary),
             primaryContainer = c(s.primaryContainer), onPrimaryContainer = c(s.onPrimaryContainer),
+            inversePrimary = c(s.inversePrimary),
             secondary = c(s.secondary), onSecondary = c(s.onSecondary),
             secondaryContainer = c(s.secondaryContainer), onSecondaryContainer = c(s.onSecondaryContainer),
             tertiary = c(s.tertiary), onTertiary = c(s.onTertiary),
             tertiaryContainer = c(s.tertiaryContainer), onTertiaryContainer = c(s.onTertiaryContainer),
-            error = c(s.error), onError = c(s.onError),
-            errorContainer = c(s.errorContainer), onErrorContainer = c(s.onErrorContainer),
             background = c(s.background), onBackground = c(s.onBackground),
             surface = c(s.surface), onSurface = c(s.onSurface),
             surfaceVariant = c(s.surfaceVariant), onSurfaceVariant = c(s.onSurfaceVariant),
+            surfaceTint = c(s.primary),
+            inverseSurface = c(s.inverseSurface), inverseOnSurface = c(s.inverseOnSurface),
+            error = c(s.error), onError = c(s.onError),
+            errorContainer = c(s.errorContainer), onErrorContainer = c(s.onErrorContainer),
             outline = c(s.outline), outlineVariant = c(s.outlineVariant),
-            surfaceContainerLowest = c(s.surfaceContainerLowest), surfaceContainerLow = c(s.surfaceContainerLow),
+            scrim = c(s.scrim),
+            surfaceBright = c(s.surfaceBright), surfaceDim = c(s.surfaceDim),
             surfaceContainer = c(s.surfaceContainer), surfaceContainerHigh = c(s.surfaceContainerHigh),
-            surfaceContainerHighest = c(s.surfaceContainerHighest), surfaceDim = c(s.surfaceDim),
-            surfaceBright = c(s.surfaceBright), inverseSurface = c(s.inverseSurface),
-            inverseOnSurface = c(s.inverseOnSurface), inversePrimary = c(s.inversePrimary),
-            scrim = c(s.scrim), surfaceTint = c(s.primary),
+            surfaceContainerHighest = c(s.surfaceContainerHighest), surfaceContainerLow = c(s.surfaceContainerLow),
+            surfaceContainerLowest = c(s.surfaceContainerLowest),
+            primaryFixed = c(s.primaryFixed), primaryFixedDim = c(s.primaryFixedDim),
+            onPrimaryFixed = c(s.onPrimaryFixed), onPrimaryFixedVariant = c(s.onPrimaryFixedVariant),
+            secondaryFixed = c(s.secondaryFixed), secondaryFixedDim = c(s.secondaryFixedDim),
+            onSecondaryFixed = c(s.onSecondaryFixed), onSecondaryFixedVariant = c(s.onSecondaryFixedVariant),
+            tertiaryFixed = c(s.tertiaryFixed), tertiaryFixedDim = c(s.tertiaryFixedDim),
+            onTertiaryFixed = c(s.onTertiaryFixed), onTertiaryFixedVariant = c(s.onTertiaryFixedVariant),
         )
+        return if (dark) built.unbrown() else built
+    }
+
+    /**
+     * Dark orange/amber containers read as brown. Swap warm dark containers for their bright
+     * fixed-dim tone (golden pills with dark text) so warm palettes stay punchy.
+     */
+    private fun ColorScheme.unbrown(): ColorScheme {
+        val hsv = FloatArray(3)
+        fun brownish(c: Color): Boolean {
+            android.graphics.Color.colorToHSV(c.toArgb(), hsv)
+            return hsv[0] in 20f..66f && hsv[1] > 0.18f && hsv[2] < 0.55f
+        }
+        var s = this
+        if (brownish(primaryContainer)) s = s.copy(primaryContainer = primaryFixedDim, onPrimaryContainer = onPrimaryFixed)
+        if (brownish(secondaryContainer)) s = s.copy(secondaryContainer = secondaryFixedDim, onSecondaryContainer = onSecondaryFixed)
+        if (brownish(tertiaryContainer)) s = s.copy(tertiaryContainer = tertiaryFixedDim, onTertiaryContainer = onTertiaryFixed)
+        return s
     }
 
     private fun Color.toArgbInt(): Int =
@@ -179,66 +239,107 @@ object AppTheme {
     )
 
     /**
-     * Google Sans Flex (OFL, #224), Material 3 Expressive's typeface: one variable file
-     * subset to Latin/Greek/Cyrillic, slant and width fixed; weight, optical size and
-     * roundness (ROND 0–100) left. [rounded]: fully round, for titles.
+     * Full variable Google Sans Flex (OFL, opsz / wdth / wght / ROND / slnt axes), modeled after
+     * expressive-weather's Chunky paradigm: wide, bold, rounded display/headline/title/label cuts
+     * with optical-size matching, paired with a crisp, comfortable reading cut for body text.
      */
-    @OptIn(ExperimentalTextApi::class)
-    private fun googleSansFlex(rounded: Boolean) = FontFamily(
-        listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
-            Font(
-                R.font.google_sans_flex,
-                w,
-                variationSettings = FontVariation.Settings(FontVariation.weight(w.weight), FontVariation.Setting("ROND", if (rounded) 100f else 0f)),
-            )
-        },
-    )
+    private data class FlexKey(val opsz: Int, val wdth: Int, val rond: Int, val shift: Int)
+    private val flexCache = HashMap<FlexKey, FontFamily>()
+    private val flexWeights = (100..900 step 100).toList()
 
-    val googleSansFlex = googleSansFlex(rounded = false)
-    val googleSansFlexRounded = googleSansFlex(rounded = true)
+    @OptIn(ExperimentalTextApi::class)
+    private fun flexFamily(key: FlexKey): FontFamily = synchronized(flexCache) {
+        flexCache.getOrPut(key) {
+            FontFamily(
+                flexWeights.flatMap { w ->
+                    listOf(FontStyle.Normal, FontStyle.Italic).map { style ->
+                        Font(
+                            R.font.google_sans_flex,
+                            weight = FontWeight(w),
+                            style = style,
+                            variationSettings = FontVariation.Settings(
+                                FontVariation.Setting("wght", (w + key.shift).coerceIn(1, 1000).toFloat()),
+                                FontVariation.Setting("wdth", key.wdth.toFloat()),
+                                FontVariation.Setting("ROND", key.rond.toFloat()),
+                                FontVariation.Setting("opsz", key.opsz.toFloat()),
+                                FontVariation.Setting("slnt", if (style == FontStyle.Italic) -10f else 0f),
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun TextUnit.tighten(by: Float = 0.5f): TextUnit = if (isSpecified) (value - by).sp else this
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    private inline fun Typography.mapAll(f: (TextStyle) -> TextStyle) = Typography(
+        displayLarge = f(displayLarge), displayMedium = f(displayMedium), displaySmall = f(displaySmall),
+        headlineLarge = f(headlineLarge), headlineMedium = f(headlineMedium), headlineSmall = f(headlineSmall),
+        titleLarge = f(titleLarge), titleMedium = f(titleMedium), titleSmall = f(titleSmall),
+        bodyLarge = f(bodyLarge), bodyMedium = f(bodyMedium), bodySmall = f(bodySmall),
+        labelLarge = f(labelLarge), labelMedium = f(labelMedium), labelSmall = f(labelSmall),
+        displayLargeEmphasized = f(displayLargeEmphasized), displayMediumEmphasized = f(displayMediumEmphasized),
+        displaySmallEmphasized = f(displaySmallEmphasized),
+        headlineLargeEmphasized = f(headlineLargeEmphasized), headlineMediumEmphasized = f(headlineMediumEmphasized),
+        headlineSmallEmphasized = f(headlineSmallEmphasized),
+        titleLargeEmphasized = f(titleLargeEmphasized), titleMediumEmphasized = f(titleMediumEmphasized),
+        titleSmallEmphasized = f(titleSmallEmphasized),
+        bodyLargeEmphasized = f(bodyLargeEmphasized), bodyMediumEmphasized = f(bodyMediumEmphasized),
+        bodySmallEmphasized = f(bodySmallEmphasized),
+        labelLargeEmphasized = f(labelLargeEmphasized), labelMediumEmphasized = f(labelMediumEmphasized),
+        labelSmallEmphasized = f(labelSmallEmphasized),
+    )
 
     /**
      * Each text reads in its own direction (a Hebrew title or comment right to
      * left, with its punctuation where it belongs). Compose's default follows
      * the layout direction only, so RTL text was laid out as if it were English.
      */
-    fun typography(font: AppFont): Typography = baseTypography(font).run {
-        fun TextStyle.c() = copy(textDirection = TextDirection.Content)
-        copy(
-            displayLarge = displayLarge.c(), displayMedium = displayMedium.c(), displaySmall = displaySmall.c(),
-            headlineLarge = headlineLarge.c(), headlineMedium = headlineMedium.c(), headlineSmall = headlineSmall.c(),
-            titleLarge = titleLarge.c(), titleMedium = titleMedium.c(), titleSmall = titleSmall.c(),
-            bodyLarge = bodyLarge.c(), bodyMedium = bodyMedium.c(), bodySmall = bodySmall.c(),
-            labelLarge = labelLarge.c(), labelMedium = labelMedium.c(), labelSmall = labelSmall.c(),
-        )
-    }
+    fun typography(font: AppFont): Typography = baseTypography(font).mapAll { it.copy(textDirection = TextDirection.Content) }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     private fun baseTypography(font: AppFont): Typography {
         val t = Typography()
         if (font == AppFont.ROBOTO) return t
         if (font == AppFont.GOOGLE_SANS_FLEX) {
-            // Material's sizes and weights; the expressive part is the round titles
-            // (the "Google Sans Rounded" look) over plain text to read (#224).
-            fun TextStyle.r() = copy(fontFamily = googleSansFlexRounded)
-            fun TextStyle.p() = copy(fontFamily = googleSansFlex)
-            return t.copy(
-                displayLarge = t.displayLarge.r(), displayMedium = t.displayMedium.r(), displaySmall = t.displaySmall.r(),
-                headlineLarge = t.headlineLarge.r(), headlineMedium = t.headlineMedium.r(), headlineSmall = t.headlineSmall.r(),
-                titleLarge = t.titleLarge.r(), titleMedium = t.titleMedium.r(), titleSmall = t.titleSmall.r(),
-                bodyLarge = t.bodyLarge.p(), bodyMedium = t.bodyMedium.p(), bodySmall = t.bodySmall.p(),
-                labelLarge = t.labelLarge.p(), labelMedium = t.labelMedium.p(), labelSmall = t.labelSmall.p(),
+            if (Build.VERSION.SDK_INT < 26) return t
+            // Expressive Chunky Google Sans Flex: wide, bold, rounded display/headline/title/label
+            // roles (wdth 118–125, ROND 100, +100 weight shift) paired with crisp reading body text.
+            fun chunky(s: TextStyle, wdth: Int, rond: Int = 100, shift: Int = 100, tighten: Float = 0f): TextStyle {
+                val sz = s.fontSize.value
+                val opsz = if (sz >= 44f) 120 else sz.toInt().coerceIn(8, 144)
+                return s.copy(
+                    fontFamily = flexFamily(FlexKey(opsz = opsz, wdth = wdth, rond = rond, shift = shift)),
+                    letterSpacing = if (tighten > 0f) s.letterSpacing.tighten(tighten) else s.letterSpacing,
+                )
+            }
+            fun display(s: TextStyle) = chunky(s, wdth = 118, rond = 100, shift = 150, tighten = 0.6f)
+            fun headline(s: TextStyle) = chunky(s, wdth = 122, rond = 100, shift = 120, tighten = 0.3f)
+            fun title(s: TextStyle) = chunky(s, wdth = 120, rond = 100, shift = 100)
+            fun label(s: TextStyle) = chunky(s, wdth = 116, rond = 100, shift = 80)
+            fun body(s: TextStyle) = chunky(s, wdth = 106, rond = 40, shift = 0)
+            return Typography(
+                displayLarge = display(t.displayLarge), displayMedium = display(t.displayMedium), displaySmall = display(t.displaySmall),
+                headlineLarge = headline(t.headlineLarge), headlineMedium = headline(t.headlineMedium), headlineSmall = headline(t.headlineSmall),
+                titleLarge = title(t.titleLarge), titleMedium = title(t.titleMedium), titleSmall = title(t.titleSmall),
+                bodyLarge = body(t.bodyLarge), bodyMedium = body(t.bodyMedium), bodySmall = body(t.bodySmall),
+                labelLarge = label(t.labelLarge), labelMedium = label(t.labelMedium), labelSmall = label(t.labelSmall),
+                displayLargeEmphasized = display(t.displayLargeEmphasized), displayMediumEmphasized = display(t.displayMediumEmphasized),
+                displaySmallEmphasized = display(t.displaySmallEmphasized),
+                headlineLargeEmphasized = headline(t.headlineLargeEmphasized), headlineMediumEmphasized = headline(t.headlineMediumEmphasized),
+                headlineSmallEmphasized = headline(t.headlineSmallEmphasized),
+                titleLargeEmphasized = title(t.titleLargeEmphasized), titleMediumEmphasized = title(t.titleMediumEmphasized),
+                titleSmallEmphasized = title(t.titleSmallEmphasized),
+                bodyLargeEmphasized = body(t.bodyLargeEmphasized), bodyMediumEmphasized = body(t.bodyMediumEmphasized),
+                bodySmallEmphasized = body(t.bodySmallEmphasized),
+                labelLargeEmphasized = label(t.labelLargeEmphasized), labelMediumEmphasized = label(t.labelMediumEmphasized),
+                labelSmallEmphasized = label(t.labelSmallEmphasized),
             )
         }
         if (font == AppFont.GOOGLE_SANS) {
-            // Material's type scale was drawn for Google Sans: keep its sizes and weights.
-            fun TextStyle.g() = copy(fontFamily = googleSans)
-            return t.copy(
-                displayLarge = t.displayLarge.g(), displayMedium = t.displayMedium.g(), displaySmall = t.displaySmall.g(),
-                headlineLarge = t.headlineLarge.g(), headlineMedium = t.headlineMedium.g(), headlineSmall = t.headlineSmall.g(),
-                titleLarge = t.titleLarge.g(), titleMedium = t.titleMedium.g(), titleSmall = t.titleSmall.g(),
-                bodyLarge = t.bodyLarge.g(), bodyMedium = t.bodyMedium.g(), bodySmall = t.bodySmall.g(),
-                labelLarge = t.labelLarge.g(), labelMedium = t.labelMedium.g(), labelSmall = t.labelSmall.g(),
-            )
+            return t.mapAll { it.copy(fontFamily = googleSans) }
         }
         fun TextStyle.j() = copy(fontFamily = jakarta)
         fun wide(s: TextStyle, w: FontWeight, size: Int, height: Int) =
@@ -256,13 +357,13 @@ object AppTheme {
         )
     }
 
-    /** Bloom: cards radius 28; chips/buttons are stadiums (set per component). */
+    /** Expressive shapes: generous 32dp extra-large cards, chunky 20–28dp containers. */
     val shapes = Shapes(
-        extraSmall = RoundedCornerShape(8.dp),
-        small = RoundedCornerShape(12.dp),
-        medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(20.dp),
-        extraLarge = RoundedCornerShape(28.dp),
+        extraSmall = RoundedCornerShape(10.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(32.dp),
     )
 }
 
@@ -318,7 +419,7 @@ fun isAppInDarkTheme(settings: Settings): Boolean = when (settings.themeMode) {
 @Composable
 fun KestrelTheme(settings: Settings, content: @Composable () -> Unit) {
     val dark = isAppInDarkTheme(settings)
-    val scheme = rememberColorScheme(settings, dark)
+    val scheme = animateColorScheme(rememberColorScheme(settings, dark))
     // The bars' icons follow the app's theme, not the phone's: with the two
     // different they'd be dark on dark, or light on light (#71).
     val view = LocalView.current
@@ -406,3 +507,61 @@ fun postTitleWeight(choice: Int, own: FontWeight): FontWeight = when (choice) {
     2 -> FontWeight.Normal
     else -> own
 }
+
+private val SchemeSpec: AnimationSpec<Color> = tween(500, easing = FastOutSlowInEasing)
+
+@Composable
+private fun Color.animatedRole(): Color = animateColorAsState(this, SchemeSpec, label = "role").value
+
+/** Animates every color role so theme / palette switches sweep smoothly through the UI. */
+@Composable
+private fun animateColorScheme(target: ColorScheme): ColorScheme = ColorScheme(
+    primary = target.primary.animatedRole(),
+    onPrimary = target.onPrimary.animatedRole(),
+    primaryContainer = target.primaryContainer.animatedRole(),
+    onPrimaryContainer = target.onPrimaryContainer.animatedRole(),
+    inversePrimary = target.inversePrimary.animatedRole(),
+    secondary = target.secondary.animatedRole(),
+    onSecondary = target.onSecondary.animatedRole(),
+    secondaryContainer = target.secondaryContainer.animatedRole(),
+    onSecondaryContainer = target.onSecondaryContainer.animatedRole(),
+    tertiary = target.tertiary.animatedRole(),
+    onTertiary = target.onTertiary.animatedRole(),
+    tertiaryContainer = target.tertiaryContainer.animatedRole(),
+    onTertiaryContainer = target.onTertiaryContainer.animatedRole(),
+    background = target.background.animatedRole(),
+    onBackground = target.onBackground.animatedRole(),
+    surface = target.surface.animatedRole(),
+    onSurface = target.onSurface.animatedRole(),
+    surfaceVariant = target.surfaceVariant.animatedRole(),
+    onSurfaceVariant = target.onSurfaceVariant.animatedRole(),
+    surfaceTint = target.surfaceTint.animatedRole(),
+    inverseSurface = target.inverseSurface.animatedRole(),
+    inverseOnSurface = target.inverseOnSurface.animatedRole(),
+    error = target.error.animatedRole(),
+    onError = target.onError.animatedRole(),
+    errorContainer = target.errorContainer.animatedRole(),
+    onErrorContainer = target.onErrorContainer.animatedRole(),
+    outline = target.outline.animatedRole(),
+    outlineVariant = target.outlineVariant.animatedRole(),
+    scrim = target.scrim.animatedRole(),
+    surfaceBright = target.surfaceBright.animatedRole(),
+    surfaceDim = target.surfaceDim.animatedRole(),
+    surfaceContainer = target.surfaceContainer.animatedRole(),
+    surfaceContainerHigh = target.surfaceContainerHigh.animatedRole(),
+    surfaceContainerHighest = target.surfaceContainerHighest.animatedRole(),
+    surfaceContainerLow = target.surfaceContainerLow.animatedRole(),
+    surfaceContainerLowest = target.surfaceContainerLowest.animatedRole(),
+    primaryFixed = target.primaryFixed.animatedRole(),
+    primaryFixedDim = target.primaryFixedDim.animatedRole(),
+    onPrimaryFixed = target.onPrimaryFixed.animatedRole(),
+    onPrimaryFixedVariant = target.onPrimaryFixedVariant.animatedRole(),
+    secondaryFixed = target.secondaryFixed.animatedRole(),
+    secondaryFixedDim = target.secondaryFixedDim.animatedRole(),
+    onSecondaryFixed = target.onSecondaryFixed.animatedRole(),
+    onSecondaryFixedVariant = target.onSecondaryFixedVariant.animatedRole(),
+    tertiaryFixed = target.tertiaryFixed.animatedRole(),
+    tertiaryFixedDim = target.tertiaryFixedDim.animatedRole(),
+    onTertiaryFixed = target.onTertiaryFixed.animatedRole(),
+    onTertiaryFixedVariant = target.onTertiaryFixedVariant.animatedRole(),
+)

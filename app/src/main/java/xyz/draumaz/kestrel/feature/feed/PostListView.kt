@@ -1105,17 +1105,17 @@ internal fun FeedChip(
                         }
                     }
                 }
-                Text(label)
+                Text(label, style = MaterialTheme.typography.labelLargeEmphasized)
             }
         },
-        modifier = modifier.height(36.dp),
+        modifier = modifier.height(38.dp),
         shape = RoundedCornerShape(corner),
         border = if (outline > 0f) BorderStroke(1.dp, cs.outlineVariant.copy(alpha = outline)) else null,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = cs.surfaceContainerHigh,
+            containerColor = cs.surfaceContainerHighest,
             labelColor = cs.onSurface,
-            selectedContainerColor = cs.secondaryContainer,
-            selectedLabelColor = cs.onSecondaryContainer,
+            selectedContainerColor = cs.primaryContainer,
+            selectedLabelColor = cs.onPrimaryContainer,
         ),
     )
 }

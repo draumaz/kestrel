@@ -34,7 +34,7 @@ import xyz.draumaz.kestrel.data.TopTime
 enum class AppFont(val key: String, val label: String, val description: String) {
     ROBOTO("roboto", "Default", "Your phone's own font"), // was "Roboto" (#245); the key stays
     GOOGLE_SANS("googlesans", "Google Sans", "The typeface of Google's own apps"),
-    GOOGLE_SANS_FLEX("googlesansflex", "Google Sans Flex", "Material 3 Expressive's: rounded titles, plain text to read"),
+    GOOGLE_SANS_FLEX("googlesansflex", "Google Sans Flex", "Material 3 Expressive: chunky, wide, bold display with crisp reading text"),
     JAKARTA("jakarta", "Plus Jakarta Sans", "Rounder, with Unbounded for headlines");
 
     companion object {
@@ -230,9 +230,9 @@ data class Settings(
     val amoled: Boolean = false,
     /** Default off so the Bloom palette shows out of the box. */
     val useDynamicColor: Boolean = false,
-    val paletteStyle: PaletteStyle = PaletteStyle.TONAL_SPOT, // how the accent (or wallpaper) colour becomes the scheme (#114)
+    val paletteStyle: PaletteStyle = PaletteStyle.EXPRESSIVE, // how the accent (or wallpaper) colour becomes the scheme (#114)
     val jakartaFont: Boolean = false, // legacy switch, mirrored from appFont (Flutter backups)
-    val appFont: AppFont = AppFont.GOOGLE_SANS, // the app's typeface (Google Sans by default from v2)
+    val appFont: AppFont = AppFont.GOOGLE_SANS_FLEX, // the app's typeface (Google Sans Flex Expressive by default)
     val inAppBrowser: Boolean = false, // open web links in a Custom Tab, not the browser app
     val tapToCollapse: Boolean = false, // tap a comment to collapse it (else long-press)
     val collapseRepliesOnly: Boolean = false, // collapsing keeps the comment's own text, hides its replies
@@ -273,7 +273,7 @@ data class Settings(
     // Dark mode's own colours (#356). Off: the colours above apply in both modes, as before.
     val separateDarkColors: Boolean = false,
     val darkUseDynamicColor: Boolean = false,
-    val darkPaletteStyle: PaletteStyle = PaletteStyle.TONAL_SPOT,
+    val darkPaletteStyle: PaletteStyle = PaletteStyle.EXPRESSIVE,
     val darkSeedColor: Long = DEFAULT_SEED, // ARGB
     val blurNsfw: Boolean = true,
     val defaultSort: PostSort = PostSort.BEST,
