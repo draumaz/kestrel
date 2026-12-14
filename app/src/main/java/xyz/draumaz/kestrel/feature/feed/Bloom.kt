@@ -2,6 +2,7 @@
 
 package xyz.draumaz.kestrel.feature.feed
 
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.pressMorphCorner
 import xyz.draumaz.kestrel.ui.PRESSED_CORNER
 import androidx.compose.ui.unit.LayoutDirection
@@ -727,8 +728,8 @@ fun Tile(
         modifier
             .fillMaxWidth()
             .then(
-                if (onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
-                else if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+                if (onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick).keyTapHaptic()
+                else if (onClick != null) Modifier.clickable(onClick = onClick).keyTapHaptic() else Modifier
             )
             .heightIn(min = if (subtitle != null) 72.dp else 56.dp)
             .padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp),

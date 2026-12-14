@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.OfflinePin
 import androidx.compose.material.icons.outlined.DynamicFeed
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.subredditName
 import xyz.draumaz.kestrel.model.Subreddit
 import xyz.draumaz.kestrel.feature.feed.SectionHeader
@@ -670,6 +671,7 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
                         .background(if (selected == 3) cs.secondaryContainer else Color.Transparent)
                         // Stands in for the Profile row (#64).
                         .clickable { onTab(3) }
+                        .keyTapHaptic()
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -702,6 +704,7 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
                     badge = if (i == 2 && unread > 0) ({ Text(if (unread > 99) "99+" else "$unread") }) else null,
                     selected = i == selected,
                     onClick = { onTab(i) },
+                    modifier = Modifier.keyTapHaptic(),
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 16.dp), color = cs.surfaceVariant)
@@ -712,6 +715,7 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
                     icon = { Icon(if (current == Route.Digest) Icons.Rounded.Newspaper else Icons.Outlined.Newspaper, null) },
                     selected = current == Route.Digest,
                     onClick = { onPick { if (current != Route.Digest) nav.openFromSideBar(Route.Digest) } },
+                    modifier = Modifier.keyTapHaptic(),
                 )
             }
             var afterList = false // the last thing shown was a subreddit list
@@ -756,6 +760,7 @@ private fun SideBar(selected: Int, current: Route?, unread: Int, open: Boolean, 
                             icon = { Icon(if (route == current) item.selectedIcon else item.icon, null) },
                             selected = route == current,
                             onClick = { onPick { if (route != current) nav.openFromSideBar(route) } },
+                            modifier = Modifier.keyTapHaptic(),
                         )
                     }
                 }
@@ -806,7 +811,7 @@ private fun SideBarSubs(
             onClick = { onPick { if (route != current) nav.openFromSideBar(route) } },
             // A drawer item has no long-press: caught before the item's own click sees the
             // touch, and the rest of that touch is swallowed so it doesn't also open.
-            modifier = if (onLongClick == null) Modifier else Modifier.pointerInput(sub.name) {
+            modifier = Modifier.keyTapHaptic().then(if (onLongClick == null) Modifier else Modifier.pointerInput(sub.name) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     // null: still held, unmoved, when the long-press time ran out.
@@ -825,7 +830,7 @@ private fun SideBarSubs(
                         } while (e.changes.any { it.pressed })
                     }
                 }
-            },
+            }),
         )
     }
 }

@@ -5,6 +5,7 @@ package xyz.draumaz.kestrel.feature.feed
 import xyz.draumaz.kestrel.ui.ExpressiveShapes
 import xyz.draumaz.kestrel.ui.ShapeBadge
 import xyz.draumaz.kestrel.ui.expressiveContainerPair
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -130,7 +131,7 @@ private fun MenuRow(e: MenuEntry, first: Boolean, last: Boolean) {
                 when {
                     click == null -> Modifier
                     e.selected != null -> Modifier.selectable(selected = on, role = Role.RadioButton, onClick = click)
-                    else -> Modifier.clickable(onClick = click)
+                    else -> Modifier.clickable(onClick = click).keyTapHaptic()
                 },
             )
             .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),

@@ -1,6 +1,7 @@
 package xyz.draumaz.kestrel.feature.feed
 
 import xyz.draumaz.kestrel.settings.topBarMenu
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.pressMorphCorner
 import xyz.draumaz.kestrel.ui.watchPress
 import androidx.compose.ui.semantics.contentDescription
@@ -363,6 +364,7 @@ fun PanelSwitch(icon: ImageVector, label: String, on: Boolean, corners: PanelCor
             .clip(pressedPanelShape(press, corners))
             .background(cs.surfaceContainerHigh)
             .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .keyTapHaptic()
             .padding(horizontal = 16.dp)
             .height(60.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -401,7 +403,7 @@ fun PanelThemeChoice(mode: ThemeMode, corners: PanelCorners) {
                     selected = m == mode,
                     onClick = { app.settings.setThemeMode(m) },
                     shape = SegmentedButtonDefaults.itemShape(i, choices.size),
-                    modifier = Modifier.semantics { contentDescription = "Theme: $label" },
+                    modifier = Modifier.keyTapHaptic().semantics { contentDescription = "Theme: $label" },
                 ) { Text(label, maxLines = 1) }
             }
         }
@@ -427,7 +429,8 @@ fun PanelButton(
             .watchPress(press)
             .clip(pressedPanelShape(press, corners))
             .background(cs.surfaceContainerHigh)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .keyTapHaptic(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

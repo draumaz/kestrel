@@ -7,6 +7,7 @@ import xyz.draumaz.kestrel.feature.feed.MenuGroup
 import xyz.draumaz.kestrel.ui.ExpressiveShapes
 import xyz.draumaz.kestrel.ui.ShapeBadge
 import xyz.draumaz.kestrel.ui.expressiveContainerPair
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.switchThumb
 import xyz.draumaz.kestrel.ui.subredditName
 import androidx.compose.material3.ButtonDefaults
@@ -114,7 +115,7 @@ internal fun SettingTile(
 ) {
     ListItem(
         modifier = Modifier
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick).keyTapHaptic() else Modifier)
             .alpha(if (enabled) 1f else 0.38f),
         colors = clearItem,
         leadingContent = when {

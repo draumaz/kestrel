@@ -3,6 +3,7 @@ package xyz.draumaz.kestrel.feature.home
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import xyz.draumaz.kestrel.ui.keyTapHaptic
 import xyz.draumaz.kestrel.ui.pressMorphCorner
 import xyz.draumaz.kestrel.ui.watchPress
 import xyz.draumaz.kestrel.feature.feed.pressedPanelShape
@@ -554,6 +555,7 @@ private fun ToolbarPanel(
                             .clip(pressedPanelShape(press, corners(0)))
                             .background(seg)
                             .clickable(onClick = onSearch)
+                            .keyTapHaptic()
                             .padding(start = 16.dp, end = 8.dp)
                             .height(60.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -611,6 +613,7 @@ private fun ToolbarPanel(
                                         .background(bg)
                                         // Pick-one for screen readers: "Calm, selected".
                                         .selectable(selected = on, role = Role.RadioButton) { app.settings.setPostDisplay(d) }
+                                        .keyTapHaptic()
                                         .padding(horizontal = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
