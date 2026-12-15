@@ -3,7 +3,6 @@ package xyz.draumaz.kestrel.feature.settings
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FiberNew
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.ui.platform.LocalUriHandler
 import xyz.draumaz.kestrel.ui.groupRowClip
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Star
@@ -1634,7 +1633,7 @@ fun SettingsList(
         })
         tile("Version", RedditConstants.APP_VERSION, Icons.Rounded.Info)
         tile("Support on Ko-fi", "Support draumaz on ko-fi.com/draumaz", Icons.Rounded.Favorite) {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/draumaz"))) }
+            nav.openExternal("https://ko-fi.com/draumaz")
         }
     }
 
@@ -1654,14 +1653,13 @@ fun SettingsList(
                 }
             }
             add(Entry("d:kofi", null) {
-                val uriHandler = LocalUriHandler.current
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 20.dp, bottom = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FilledTonalButton(onClick = { uriHandler.openUri("https://ko-fi.com/draumaz") }) {
+                    FilledTonalButton(onClick = { nav.openExternal("https://ko-fi.com/draumaz") }) {
                         Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text("Support on Ko-fi")

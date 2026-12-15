@@ -15,7 +15,7 @@ object RedditConstants {
      * "owner/repo" whose GitHub Releases the update checker reads. Empty turns
      * update checks off (and hides their settings).
      */
-    const val GITHUB_REPO = ""
+    const val GITHUB_REPO = "draumaz/kestrel"
 
     const val AUTHORIZE_URL = "https://www.reddit.com/api/v1/authorize.compact"
     const val ACCESS_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"

@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.ui
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -44,6 +45,7 @@ import xyz.draumaz.kestrel.app
  * [View.performHapticFeedback], so the phone's own "Touch feedback"
  * setting still has the last word.
  */
+@SuppressLint("VisibleForTests") // Compose exposes view-root creation only through this compose-ui hook; R8 keeps it.
 object ButtonHaptics {
     /**
      * Marks a custom clickable (the post action row's vote arrows, comment
@@ -95,6 +97,7 @@ object ButtonHaptics {
     }
 
     /** Sees every touch on its window without consuming it; on a clean tap, plays the haptic for what was tapped. */
+    @SuppressLint("VisibleForTests")
     private class TapWatcher(private val inner: Window.Callback) : Window.Callback by inner {
         val roots = mutableListOf<ViewRootForTest>()
         private var downX = 0f

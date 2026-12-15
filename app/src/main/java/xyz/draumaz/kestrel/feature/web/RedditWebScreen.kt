@@ -69,7 +69,7 @@ fun rememberWebSignIn(): Boolean {
  * in Kestrel instead; other sites open in the browser. Its own WebView, so
  * Home's hidden page (and its place) is left alone.
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "MissingOnRenderProcessGone")
 @Composable
 fun RedditWebScreen(url: String, title: String) {
     val nav = LocalNavigator.current

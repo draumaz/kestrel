@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel
 
+import android.annotation.SuppressLint
 import xyz.draumaz.kestrel.state.RecentSubreddits
 import xyz.draumaz.kestrel.feature.inbox.RedditNotifications
 import android.content.Context
@@ -163,6 +164,7 @@ class AppContainer(val context: Context) {
     }
 }
 
+@SuppressLint("StaticFieldLeak") // Process-wide singleton holding the Application context.
 lateinit var appInstance: AppContainer
 
 /** The app's singletons. */

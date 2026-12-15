@@ -206,7 +206,8 @@ private fun TextContextMenuBuilderScope.moveLastToFront() {
             if (list.isEmpty() || list.last() !is TextContextMenuItem) continue
             @Suppress("UNCHECKED_CAST")
             val items = list as MutableObjectList<Any?>
-            items.add(0, items.removeAt(items.lastIndex))
+            val last = items.lastIndex
+            if (last > 0) items.add(0, items.removeAt(last))
             return
         }
     }

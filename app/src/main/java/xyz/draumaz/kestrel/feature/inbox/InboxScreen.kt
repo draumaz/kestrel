@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.feature.inbox
 
+import android.annotation.SuppressLint
 import xyz.draumaz.kestrel.ui.groupRowClip
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
@@ -141,6 +142,7 @@ import androidx.compose.ui.text.withStyle
 
 /** The Inbox tab. [reselect] bumps when the tab is re-tapped (scroll to top). */
 @OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter") // content applies its own insets; the pad is only used by Scaffold for FAB placement.
 @Composable
 fun InboxScreen(
     reselect: Int,

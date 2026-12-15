@@ -2877,7 +2877,7 @@ internal class CommunityLift(private val listState: LazyListState, private val d
     var origin by mutableStateOf(Offset.Zero)
     /** The poster's picture on the header's icon, and the list's top (the bar's bottom), for the traveller (#417). */
     var headerBadge by mutableStateOf<Placed?>(null)
-    var listTop by mutableStateOf(0f)
+    var listTop by mutableFloatStateOf(0f)
 
     fun progress(): Float =
         if (listState.firstVisibleItemIndex > 0) 1f

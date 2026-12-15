@@ -338,7 +338,7 @@ class RedditHomeLoader(private val context: Context) {
         view?.onResume()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "MissingOnRenderProcessGone")
     private suspend fun open(cookieHeader: String) {
         cookies = cookieHeader
         // Creating the first WebView starts Chromium on the main thread (100–300ms):

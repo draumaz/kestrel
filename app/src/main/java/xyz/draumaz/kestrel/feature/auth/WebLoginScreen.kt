@@ -116,7 +116,7 @@ fun WebLoginScreen(clearFirst: Boolean = false) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        @SuppressLint("SetJavaScriptEnabled")
+                        @SuppressLint("SetJavaScriptEnabled", "MissingOnRenderProcessGone")
                         val web = WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true

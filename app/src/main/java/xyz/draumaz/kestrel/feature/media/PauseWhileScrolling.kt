@@ -11,7 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import coil3.asDrawable
 import coil3.compose.AsyncImagePainter
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -30,7 +30,7 @@ val LocalListScrolling = staticCompositionLocalOf<() -> Boolean> { { false } }
 @Composable
 fun rememberPauseWhileScrolling(): (AsyncImagePainter.State.Success) -> Unit {
     val scrolling = LocalListScrolling.current
-    val resources = LocalContext.current.resources
+    val resources = LocalResources.current
     var animated by remember { mutableStateOf<Animatable?>(null) }
     LaunchedEffect(animated) {
         val a = animated ?: return@LaunchedEffect

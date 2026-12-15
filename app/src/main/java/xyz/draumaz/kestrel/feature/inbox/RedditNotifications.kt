@@ -279,7 +279,7 @@ class RedditNotifications(private val c: AppContainer) : UserScoped {
     private fun unquote(raw: String?): JsonElement? =
         runCatching { AppJson.parseToJsonElement(AppJson.parseToJsonElement(raw ?: return null).str() ?: return null) }.getOrNull()
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "MissingOnRenderProcessGone")
     private suspend fun open(cookie: String): PageResult = withContext(Dispatchers.Main) {
         closeView()
         loadWebSessionCookies(cookie)

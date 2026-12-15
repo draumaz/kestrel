@@ -63,6 +63,11 @@ object LauncherShortcuts {
         runCatching { ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts) }
     }
 
+    /** Records a launcher shortcut tap so launchers can rank/keep it. */
+    fun report(context: Context, id: String) {
+        runCatching { ShortcutManagerCompat.reportShortcutUsed(context, id) }
+    }
+
     /** The community's picture, round, from Coil's cache when it's there. */
     private suspend fun iconBitmap(context: Context, url: String): Bitmap? = runCatching {
         val request = ImageRequest.Builder(context).data(url).size(192).allowHardware(false)

@@ -1,5 +1,6 @@
 package xyz.draumaz.kestrel.core
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
@@ -47,6 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * traces, links and names masked. The country is the phone's region only:
  * the server isn't given the IP to place it.
  */
+@SuppressLint("StaticFieldLeak") // Holds applicationContext for the process lifetime.
 object Analytics {
     private const val FLUSH_EVERY_MS = 60_000L
     private const val BATCH = 50

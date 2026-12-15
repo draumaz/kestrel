@@ -41,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -129,7 +130,7 @@ class DigestView internal constructor(private val scope: CoroutineScope, private
     internal var readIds by mutableStateOf(emptySet<String>())
     internal var showRead by mutableStateOf(false)
     internal var order by mutableStateOf(DigestOrder.NOTABLE)
-    internal var swipeSide by mutableStateOf(0)
+    internal var swipeSide by mutableIntStateOf(0)
     internal var progress by mutableStateOf<String?>(null)
     internal var showOverview by mutableStateOf(false)
 

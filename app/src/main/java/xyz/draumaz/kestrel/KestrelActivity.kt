@@ -13,6 +13,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
 import xyz.draumaz.kestrel.feature.feed.CustomFeedsScreen
 import xyz.draumaz.kestrel.feature.about.WhatsNewScreen
+import android.annotation.SuppressLint
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.content.Intent
@@ -315,6 +316,7 @@ class KestrelActivity : ComponentActivity() {
         if (app.inbox.handleLaunchIntent(intent)) return
         // The launcher's Home shortcut (#317): back to Home from wherever the app was.
         if (intent.action == LauncherShortcuts.ACTION_HOME) {
+            LauncherShortcuts.report(this, "home")
             pendingLink.value = HOME_SHORTCUT
             return
         }
@@ -323,6 +325,9 @@ class KestrelActivity : ComponentActivity() {
         val uri = (if (shared) redditUrlInText(intent.getStringExtra(Intent.EXTRA_TEXT))?.let(Uri::parse) else intent.data)
             ?: return
         if (!shared && intent.action != Intent.ACTION_VIEW || !isRedditHost(uri.host)) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            (routeForRedditUrl(uri) as? Route.Subreddit)?.let { LauncherShortcuts.report(this, "r/${it.name.lowercase()}") }
+        }
         // Dedupe: the same link can arrive twice in a row (cold start +
         // resume) — but tapping it again later must still open it.
         val now = System.currentTimeMillis()
@@ -722,6 +727,7 @@ private fun Modifier.notePane(navigator: AppNavigator, end: Boolean) = pointerIn
  * The thread pane: its own back stack of threads, over a resting page when none is open. Threads
  * opened from the main pane replace what's here; one linked from a thread stacks on it.
  */
+@SuppressLint("RestrictedApi") // currentBackStack is the only full-stack API; public flows expose only the top entry.
 @Composable
 private fun ThreadPane(
     split: PaneSplit,

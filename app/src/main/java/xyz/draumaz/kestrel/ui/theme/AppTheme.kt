@@ -23,7 +23,6 @@ import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.SideEffect
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -304,7 +303,6 @@ object AppTheme {
         val t = Typography()
         if (font == AppFont.ROBOTO) return t
         if (font == AppFont.GOOGLE_SANS_FLEX) {
-            if (Build.VERSION.SDK_INT < 26) return t
             // Expressive Chunky Google Sans Flex: wide, bold, rounded display/headline/title/label
             // roles (wdth 118–125, ROND 100, +100 weight shift) paired with crisp reading body text.
             fun chunky(s: TextStyle, wdth: Int, rond: Int = 100, shift: Int = 100, tighten: Float = 0f): TextStyle {
@@ -381,7 +379,7 @@ fun rememberColorScheme(settings: Settings, dark: Boolean): ColorScheme {
         } else null
         var scheme = when {
             wallpaper != null -> AppTheme.fromSeed(Color(wallpaper), dark, style)
-            choice.useDynamicColor && Build.VERSION.SDK_INT >= 31 ->
+            choice.useDynamicColor ->
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             choice.seedColor == Settings.DEFAULT_SEED && style == PaletteStyle.TONAL_SPOT -> if (dark) AppTheme.bloomDark else AppTheme.bloomLight
             else -> AppTheme.fromSeed(Color(choice.seedColor.toInt()), dark, style)

@@ -25,8 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Constraints
@@ -63,7 +64,9 @@ fun AppearancePreview(kind: PreviewKind, modifier: Modifier = Modifier) {
     val post = remember { samplePost("android.resource://${context.packageName}/${R.drawable.appearance_preview_photo}") }
     val display by remember { app.settings.state }.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
-    val max = LocalConfiguration.current.screenHeightDp.dp * 0.4f
+    val max = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toDp() * 0.4f
+    }
     var clipped by remember { mutableStateOf(false) }
     Box(
         modifier

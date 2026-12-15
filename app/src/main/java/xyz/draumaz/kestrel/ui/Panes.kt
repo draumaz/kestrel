@@ -732,9 +732,10 @@ fun Modifier.clearOfHinge(): Modifier {
 @Composable
 fun paneSize(): androidx.compose.ui.unit.DpSize {
     val split = LocalPaneSplit.current
-    val config = androidx.compose.ui.platform.LocalConfiguration.current
-    if (split == null) return androidx.compose.ui.unit.DpSize(config.screenWidthDp.dp, config.screenHeightDp.dp)
-    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.let { androidx.compose.ui.unit.DpSize(it.width.toDp(), it.height.toDp()) } }
+    val window = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.let { androidx.compose.ui.unit.DpSize(it.width.toDp(), it.height.toDp()) }
+    }
+    if (split == null) return window
     val along = if (LocalInEndPane.current) split.end else split.start
     return if (split.stacked) window.copy(height = along) else window.copy(width = along)
 }

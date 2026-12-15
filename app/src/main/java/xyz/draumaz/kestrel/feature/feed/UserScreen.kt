@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -77,6 +78,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import xyz.draumaz.kestrel.data.PostSort
 import xyz.draumaz.kestrel.data.TopTime
 import kotlin.math.roundToInt
@@ -181,9 +183,13 @@ fun UserScreen(username: String) {
     }
 
     if (bannerHeader) {
-        Scaffold(containerColor = MaterialTheme.colorScheme.surface) { _ ->
+        // The banner draws under the status bar itself; no top-bar insets apply.
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { padding ->
             UserProfileBody(
-                username, Modifier.fillMaxSize(),
+                username, Modifier.fillMaxSize().padding(padding),
                 bannerBar = BannerBar(
                     leading = { IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                     actions = actions,
@@ -592,7 +598,7 @@ private fun StableTabRow(tabs: List<String>, selected: Int, modifier: Modifier =
                 val left by animateDpAsState(with(density) { b.first.toDp() }, spec, label = "tabIndicatorLeft")
                 val width by animateDpAsState(with(density) { (b.last - b.first).toDp() }, spec, label = "tabIndicatorWidth")
                 Box(
-                    Modifier.align(Alignment.BottomStart).offset(x = left).width(width).height(3.dp)
+                    Modifier.align(Alignment.BottomStart).offset { IntOffset(left.roundToPx(), 0) }.width(width).height(3.dp)
                         .background(cs.primary, RoundedCornerShape(3.dp)),
                 )
             }

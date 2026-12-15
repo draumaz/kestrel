@@ -940,7 +940,7 @@ private fun OwnSort(sub: String) {
 private fun YourFlair(sub: String) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var version by remember { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
     val selector by produceState<Result<UserFlairSelector>?>(null, version) {
         value = runCatching { app.repository.getUserFlairSelector(sub) }
     }
