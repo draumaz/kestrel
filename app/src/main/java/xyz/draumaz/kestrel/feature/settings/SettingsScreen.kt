@@ -546,7 +546,7 @@ fun SettingsList(
             Icons.Rounded.Refresh, s.refreshFeedOnOpen, ctrl::setRefreshFeedOnOpen,
         )
         switch(
-            "\"New posts\" button", "Back on a feed that has newer posts, offer them with a button at the top. Off: pull down to refresh instead",
+            "\"New posts\" button", "Back on a feed that has newer posts, offer them with a button at the top (subreddits always refresh automatically). Off: pull down to refresh instead",
             Icons.Rounded.ArrowUpward, s.newPostsPill, ctrl::setNewPostsPill,
         )
         switch(

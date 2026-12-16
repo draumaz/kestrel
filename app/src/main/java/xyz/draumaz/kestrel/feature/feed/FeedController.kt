@@ -43,6 +43,10 @@ sealed interface FeedUi {
 /** Paging cursor of a page restored from disk (it has no real cursor). */
 private const val RESTORED_PAGE = "restored"
 
+/** A single community's feed key (not the frontpage, a custom feed, or the Posts tab's main feed). */
+internal fun isSubredditKey(key: String, postsTabKey: String): Boolean =
+    key.isNotEmpty() && !key.startsWith("m::") && key != postsTabKey
+
 /**
  * Feed for the frontpage (key == ""), a subreddit (key == name) or a
  * multireddit (key == "m::username::multiname"). Owned by [FeedModule], so it
@@ -87,6 +91,7 @@ class FeedController(val key: String) {
     }
 
     private val isFrontpage get() = key.isEmpty()
+    private val isSubreddit get() = isSubredditKey(key, app.settings.value.postsTabKey)
 
     /**
      * When Kestrel was last sent to the background, for "Refresh feed on open" (#312):
@@ -226,7 +231,7 @@ class FeedController(val key: String) {
         val s = app.settings.value
         if (redditHome || !s.hideReadPosts) return listing
         // The feed the Posts tab shows (r/all with that setting) counts as the front page here.
-        val subreddit = key.isNotEmpty() && !key.startsWith("m::") && key != s.postsTabKey
+        val subreddit = isSubredditKey(key, s.postsTabKey)
         if (subreddit && !s.hideReadInSubreddits) return listing
         val read = app.history.ids.value
         if (read.isEmpty()) return listing
@@ -347,8 +352,9 @@ class FeedController(val key: String) {
         showingCache = false
         lastLoaded = System.currentTimeMillis()
         // The cached page was being scrolled: the fresh one waits behind "New posts"
-        // (it replaced the list under the finger).
-        if (cached != null && scrolledOverCache) {
+        // (it replaced the list under the finger). Subreddits refresh automatically
+        // on entry instead, so the fresh page replaces it straight away.
+        if (cached != null && scrolledOverCache && !isSubreddit) {
             val shown = cached.items.mapTo(HashSet()) { it.id }
             val fresh = listing.items.any { it.id !in shown }
             if (fresh) {
@@ -357,6 +363,7 @@ class FeedController(val key: String) {
             }
             return FeedState(cached.items, sort, time, cached.after, hasPending = fresh)
         }
+        scrolledOverCache = false
         return FeedState(listing.items, sort, time, listing.after)
     }
 
@@ -468,6 +475,14 @@ class FeedController(val key: String) {
      * Older than [maxAgeMillis], it loads anew; the old list stays up meanwhile.
      */
     fun reloadIfOld(maxAgeMillis: Long = 5 * 60_000L) {
+        if (isSubreddit) {
+            // Entering a subreddit: always look for newer posts and show them
+            // automatically instead of waiting behind a "New posts" pill.
+            val cur = current ?: return
+            if (cur.hasPending) applyPending()
+            refreshIfStale(maxAgeMillis = 0)
+            return
+        }
         if (isBuilding || current == null || current?.hasPending == true) return
         if (System.currentTimeMillis() - lastLoaded < maxAgeMillis) return
         rebuild(showLoading = false)
@@ -486,7 +501,11 @@ class FeedController(val key: String) {
     fun refreshIfStale(maxAgeMillis: Long = 5 * 60_000L) {
         if (isBuilding) return
         val cur = current ?: return
-        if (cur.hasPending) return // already staged
+        if (cur.hasPending) {
+            // Subreddits never show the pill: apply anything staged right away.
+            if (isSubreddit) applyPending()
+            return
+        }
         if (System.currentTimeMillis() - lastLoaded < maxAgeMillis) return
         val gen = generation
         scope.launch {
@@ -504,9 +523,24 @@ class FeedController(val key: String) {
                     listing.items.any { it.id !in currentIds }
                 }
                 if (hasNew) {
-                    pending = listing.items
-                    pendingAfter = listing.after
-                    _ui.value = FeedUi.Data(latest.copy(hasPending = true))
+                    if (isSubreddit) {
+                        // Entering a subreddit refreshes new posts directly, no pill.
+                        generation++
+                        _ui.value = FeedUi.Data(
+                            latest.copy(
+                                posts = listing.items,
+                                after = listing.after,
+                                hasPending = false,
+                                loadingMore = false,
+                            ),
+                        )
+                        pending = null
+                        pendingAfter = null
+                    } else {
+                        pending = listing.items
+                        pendingAfter = listing.after
+                        _ui.value = FeedUi.Data(latest.copy(hasPending = true))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
