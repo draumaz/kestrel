@@ -16,8 +16,6 @@ import androidx.compose.material.icons.outlined.ViewDay
 import androidx.compose.material.icons.rounded.TableRows
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CalendarViewDay
@@ -198,8 +196,6 @@ enum class PostDisplay(val label: String, val icon: ImageVector) {
 /** What a swipe on a post or comment does. Persisted by [key] (Flutter's enum name). */
 enum class SwipeAction(val key: String, val label: String, val icon: ImageVector) {
     NONE("none", "Nothing", Icons.Rounded.Block),
-    UPVOTE("upvote", "Upvote", Icons.Rounded.ArrowUpward),
-    DOWNVOTE("downvote", "Downvote", Icons.Rounded.ArrowDownward),
     SAVE("save", "Save", Icons.Rounded.Bookmark),
     REPLY("reply", "Reply", Icons.AutoMirrored.Rounded.Reply),
     HIDE("hide", "Hide", Icons.Rounded.VisibilityOff), // posts only
@@ -264,10 +260,11 @@ data class Settings(
     val sideBarUserPrefix: Boolean = true, // the side bar shows your name as "u/name" (else just "name", #167)
     val markReadOnScroll: Boolean = false, // a post scrolled past counts as read
     // What swiping does: "start" = from the start edge (rightward in LTR).
-    val swipePostStart: SwipeAction = SwipeAction.UPVOTE,
-    val swipePostEnd: SwipeAction = SwipeAction.DOWNVOTE,
-    val swipeCommentStart: SwipeAction = SwipeAction.UPVOTE,
-    val swipeCommentEnd: SwipeAction = SwipeAction.DOWNVOTE,
+    // Voting is never a swipe action; the vote buttons are the only way to vote.
+    val swipePostStart: SwipeAction = SwipeAction.NONE,
+    val swipePostEnd: SwipeAction = SwipeAction.NONE,
+    val swipeCommentStart: SwipeAction = SwipeAction.NONE,
+    val swipeCommentEnd: SwipeAction = SwipeAction.NONE,
     val seedColor: Long = DEFAULT_SEED, // ARGB
     val customSeedColor: Long? = null, // ARGB: the last colour picked with "Custom" (#84), kept for its swatch
     // Dark mode's own colours (#356). Off: the colours above apply in both modes, as before.

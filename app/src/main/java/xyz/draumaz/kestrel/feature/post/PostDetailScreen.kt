@@ -1989,8 +1989,6 @@ private fun CommentTile(
 
     /** What a swipe on this comment does, per Settings → Swipe actions. */
     fun swipe(a: SwipeAction): SwipeSpec? = when (a) {
-        SwipeAction.UPVOTE -> SwipeSpec(a.icon, votes.up) { actions.vote(comment, 1) }
-        SwipeAction.DOWNVOTE -> SwipeSpec(a.icon, votes.down) { actions.vote(comment, -1) }
         SwipeAction.SAVE -> SwipeSpec(a.icon, cs.primary) { actions.toggleSave(comment) }
         SwipeAction.REPLY -> SwipeSpec(a.icon, cs.tertiary) { actions.reply(comment) }
         SwipeAction.COLLAPSE -> SwipeSpec(a.icon, cs.secondary) { toggle() }
@@ -2570,8 +2568,6 @@ private fun CalmCommentRow(
     val voteEdge = if (!settings.voteEdge) null else if (up) votes.up else if (down) votes.down else null
 
     fun swipe(a: SwipeAction): SwipeSpec? = when (a) {
-        SwipeAction.UPVOTE -> SwipeSpec(a.icon, votes.up) { actions.vote(comment, 1) }
-        SwipeAction.DOWNVOTE -> SwipeSpec(a.icon, votes.down) { actions.vote(comment, -1) }
         SwipeAction.SAVE -> SwipeSpec(a.icon, cs.primary) { actions.toggleSave(comment) }
         SwipeAction.REPLY -> SwipeSpec(a.icon, cs.tertiary) { actions.reply(comment) }
         SwipeAction.COLLAPSE -> SwipeSpec(a.icon, cs.secondary) { toggle() }

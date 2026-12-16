@@ -46,6 +46,12 @@ class Release(val version: String, val date: String, val highlights: List<String
  */
 val CHANGELOG = listOf(
     Release(
+        "1.0.1", "Dec 16, 2026",
+        listOf(
+            "Swiping posts and comments no longer upvotes or downvotes them — the vote buttons are the only way to vote",
+        ),
+    ),
+    Release(
         "1.0.0", "Dec 14, 2026",
         listOf(
             "First release of Kestrel for Reddit",

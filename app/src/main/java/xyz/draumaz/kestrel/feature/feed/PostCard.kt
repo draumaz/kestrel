@@ -425,8 +425,6 @@ fun PostCard(listed: Post, modifier: Modifier = Modifier, swipeOverride: Pair<Sw
     val frontpage = LocalFrontpage.current
     // What a swipe on this card does, per Settings → Swipe actions.
     fun swipe(action: SwipeAction): SwipeSpec? = when (action) {
-        SwipeAction.UPVOTE -> SwipeSpec(action.icon, votes.up) { actions.vote(1) }
-        SwipeAction.DOWNVOTE -> SwipeSpec(action.icon, votes.down) { actions.vote(-1) }
         SwipeAction.SAVE -> SwipeSpec(action.icon, cs.primary) { actions.toggleSave() }
         SwipeAction.REPLY -> SwipeSpec(action.icon, cs.tertiary) { actions.reply() }
         SwipeAction.HIDE -> SwipeSpec(action.icon, cs.error) { actions.hide() }
