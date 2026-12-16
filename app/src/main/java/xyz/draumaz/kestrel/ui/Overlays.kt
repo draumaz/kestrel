@@ -14,6 +14,9 @@ import kotlinx.coroutines.CompletableDeferred
  * val reason = Overlays.show<String> { done -> ReportDialog(onPick = done, onDismiss = { done(null) }) }
  * ```
  * The content must call `done(result)` exactly when it closes (null = dismissed).
+ *
+ * Only one modal is open at a time: a request made while another is still up is
+ * ignored (null / no-op), so a quick double tap can't stack duplicate sheets.
  */
 object Overlays {
     internal class Entry(val id: Long, val content: @Composable (done: (Any?) -> Unit) -> Unit, val result: CompletableDeferred<Any?>)
@@ -23,6 +26,7 @@ object Overlays {
 
     @Suppress("UNCHECKED_CAST")
     suspend fun <T> show(content: @Composable (done: (T?) -> Unit) -> Unit): T? {
+        if (stack.isNotEmpty()) return null
         val deferred = CompletableDeferred<Any?>()
         val entry = Entry(nextId++, { done -> content { done(it) } }, deferred)
         stack.add(entry)
@@ -35,6 +39,7 @@ object Overlays {
 
     /** Fire-and-forget variant for sheets with no result. */
     fun launch(content: @Composable (done: () -> Unit) -> Unit) {
+        if (stack.isNotEmpty()) return
         val deferred = CompletableDeferred<Any?>()
         lateinit var entry: Entry
         entry = Entry(nextId++, { done -> content { done(null) } }, deferred)
