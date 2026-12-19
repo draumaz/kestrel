@@ -1,6 +1,5 @@
 package xyz.draumaz.kestrel.feature.settings
 
-import android.app.WallpaperManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -61,8 +60,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
@@ -179,11 +176,6 @@ internal fun colourTarget(editingDark: MutableState<Boolean?>): ColourTarget {
     val s by app.settings.state.collectAsStateWithLifecycle()
     val ctrl = app.settings
     val dark = isAppInDarkTheme(s)
-    val context = LocalContext.current
-    // The wallpaper's main colour, for the style previews when its colours are on.
-    val wallpaper = remember {
-        runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }.getOrNull()
-    }
     // "Different colours in dark mode" (#356): which mode's colours the controls pick,
     // shown in that mode's own swatches. Starts on the mode the app is in now.
     val editing = editingDark.value ?: dark
@@ -194,7 +186,7 @@ internal fun colourTarget(editingDark: MutableState<Boolean?>): ColourTarget {
         editing = editing,
         choice = choice,
         swatchDark = if (s.separateDarkColors) editing else dark,
-        seed = if (choice.useDynamicColor && wallpaper != null) wallpaper.toLong() and 0xFFFFFFFFL else choice.seedColor,
+        seed = choice.seedColor,
         setDynamic = if (darkSet) ctrl::setDarkUseDynamicColor else ctrl::setUseDynamicColor,
         setSeed = if (darkSet) ctrl::setDarkSeedColor else ctrl::setSeedColor,
         setCustom = if (darkSet) ctrl::setDarkCustomSeedColor else ctrl::setCustomSeedColor,
@@ -225,9 +217,11 @@ fun ThemeAccentControls(editingDark: MutableState<Boolean?>) {
         }
         Heading(t.accentHeading)
         SwitchTile("Wallpaper colours", WALLPAPER_SUBTITLE, Icons.Rounded.Wallpaper, t.choice.useDynamicColor, onChange = t.setDynamic)
-        if (!t.choice.useDynamicColor) ThemeAccentSwatches(editingDark, Modifier.padding(top = 4.dp))
-        Heading(t.paletteHeading)
-        ThemePaletteRow(editingDark)
+        if (!t.choice.useDynamicColor) {
+            ThemeAccentSwatches(editingDark, Modifier.padding(top = 4.dp))
+            Heading(t.paletteHeading)
+            ThemePaletteRow(editingDark)
+        }
     }
 }
 
@@ -412,7 +406,8 @@ internal fun themeSummary(s: Settings): String {
         ThemeMode.DARK -> "Dark"
     }
     fun colours(c: ColorChoice) =
-        "${if (c.useDynamicColor) "Wallpaper colours" else "#%06X".format(c.seedColor and 0xFFFFFF)} · ${c.paletteStyle.label}"
+        if (c.useDynamicColor) "Wallpaper colours"
+        else "#%06X · ${c.paletteStyle.label}".format(c.seedColor and 0xFFFFFF)
     val light = colours(s.colorChoice(false))
     // Dark mode's own colours (#356) after light mode's.
     return if (s.separateDarkColors) "$mode · $light · Dark: ${colours(s.colorChoice(true))}" else "$mode · $light"

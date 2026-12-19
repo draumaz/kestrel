@@ -18,9 +18,9 @@ import com.materialkolor.scheme.SchemeRainbow
 import com.materialkolor.scheme.SchemeFruitSalad
 import com.materialkolor.scheme.SchemeVibrant
 import com.materialkolor.scheme.SchemeExpressive
-import android.app.WallpaperManager
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.SideEffect
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -369,16 +369,15 @@ object AppTheme {
 @Composable
 fun rememberColorScheme(settings: Settings, dark: Boolean): ColorScheme {
     val context = LocalContext.current
+    // Wallpaper colours follow Android's Monet scheme itself; a palette style is
+    // only for our own accent seeds (it can otherwise rotate secondary/tertiary
+    // hues away from the Monet palette the user chose).
+    val configuration = LocalConfiguration.current
     // Light and dark mode can each have their own colours (#356).
     val choice = settings.colorChoice(dark)
     val style = choice.paletteStyle
-    return remember(choice, settings.amoled, dark) {
-        // Another palette style from the wallpaper: its main colour, through that style.
-        val wallpaper = if (choice.useDynamicColor && style != PaletteStyle.TONAL_SPOT) {
-            runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }.getOrNull()
-        } else null
+    return remember(choice, settings.amoled, dark, configuration) {
         var scheme = when {
-            wallpaper != null -> AppTheme.fromSeed(Color(wallpaper), dark, style)
             choice.useDynamicColor ->
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             choice.seedColor == Settings.DEFAULT_SEED && style == PaletteStyle.TONAL_SPOT -> if (dark) AppTheme.bloomDark else AppTheme.bloomLight

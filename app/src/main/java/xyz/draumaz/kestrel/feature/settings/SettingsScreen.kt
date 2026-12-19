@@ -823,7 +823,7 @@ fun SettingsList(
                 ThemeAccentSwatches(editingDarkColours)
             }
         })
-        add(Entry("x:themePalette", "Palette style tonal spot vibrant expressive fruit salad rainbow neutral monochrome") {
+        if (!colourTarget.choice.useDynamicColor) add(Entry("x:themePalette", "Palette style tonal spot vibrant expressive fruit salad rainbow neutral monochrome") {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
                 Text(colourTarget.paletteHeading, style = MaterialTheme.typography.bodyLarge)
                 ThemePaletteRow(editingDarkColours)
